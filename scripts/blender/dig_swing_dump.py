@@ -1,9 +1,36 @@
-# dig_swing_dump.py - Dig, then swing to a truck while the boom rises (test 4, dump part 1, 27 Nov 2026)
+# dig_swing_dump.py - Dig, swing to a truck while the boom rises, and dump into the truck (test 4, dump part 2, 27 Nov 2026)
 # Model: "Excavator" by kurtismedia (Sketchfab), CC BY 4.0. Blender 4.2.
 # Safety: no internet, nothing saved in the .blend file. It changes only the open file in memory (keyframes,
-# one constraint setting, a ground with a pit, and a truck made of boxes). It WRITES one small text file,
-# REPORT_FILE (inside your project's data/ folder, which Git ignores), so that Claude can read the report directly.
-# Close Blender with "Don't Save". dig_swing.py (test 3, tag v0.2-first-clip) stays unchanged as our record.
+# one constraint setting, a ground with a pit, a truck made of boxes, and three soil stand-ins: the load in the
+# bucket, the falling soil and the heap in the truck). It WRITES one small text file, REPORT_FILE (inside your
+# project's data/ folder, which Git ignores), so that Claude can read the report directly.
+# Close Blender with "Don't Save". dig_swing.py (test 3, tag v0.2-first-clip) stays unchanged as our record,
+# and dump part 1 of this script is in Git (commit f09adcb).
+#
+# Changes from dump part 1 (dump part 2 of 3, 27 Nov 2026):
+# - The dump: at the truck the bucket opens (the bucket cylinder gets shorter), as far as its measured range
+#   allows: our curl limit (5 deg from the real end) and the bucket cylinder's shortest allowed length.
+#   Komatsu's patent US 9,309,650 describes this step as moving the right-hand lever to the right at the truck.
+# - The machine does not swing during the dump (Caterpillar's patent US 8,185,290: during most of the dump
+#   segment the swing speed is about zero).
+# - The soil starts to pour once the bucket has tipped past the angle of repose of loose earth: 28 deg in
+#   Engineering ToolBox's table of angles at which materials slide out of a tipped body. We use 30 deg.
+# - Two problems we found by drawing the dump before coding it (from the part 1 report, the teeth tip is 1.98 m
+#   from the bucket pin, but the closed bucket hangs only 1.32 m below it):
+#   1. If only the bucket moved, its teeth would swing down past the top of the truck's sides. So the boom lifts
+#      the bucket while it opens, just enough to keep its lowest point where it was at the end of the swing
+#      (0.60 m above the sides). Both are on the same right-hand lever in Komatsu's patent (rearward raises the
+#      boom; right removes the soil), so an operator can do both at once. Doing both is our choice.
+#   2. As the bucket opens, its teeth sweep about 2.4 m across a body only 2.5 m wide. So the stick pulls the
+#      bucket pin DUMP_PULL (0.6 m, our choice) towards the machine while the bucket opens, and the script moves
+#      the end of the swing so that the falling soil is centred across the body (Caterpillar: centre the
+#      material in the truck body). In part 1 we centred the closed bucket instead; the soil is what matters.
+# - The truck's body is now open on top, so the falling soil and the heap can be seen. (The checks still treat
+#   the body as a solid box, which is the safe side.)
+# - New checks: no swing during the dump; the falling soil lands inside the body; the bucket stays close to the
+#   body but never closer than CLEARANCE (JCB's JS300 manual: dump close to the bed, not from height).
+# - Fix after the first run (28 Nov 2026): the curl measurement wrote some open angles the long way round
+#   (+220 deg instead of -140 deg, which is the same turn). It now always writes them between -180 and +180 deg.
 #
 # Changes from test 3 (dump part 1 of 3, 27 Nov 2026):
 # - A truck stands on the operator's left, where the swing ends. It is a stand-in made of boxes; a real truck
@@ -14,7 +41,8 @@
 #   Komatsu's patent US 9,309,650). It finishes rising halfway through the swing, before the bucket reaches the truck.
 # - Too low, the bucket hits the truck; too high, the falling soil can damage it (Hitachi's patent US 12,630,998).
 #   Our rule: over the truck, the bucket's lowest point stays at least CLEARANCE (0.5 m, our choice) above the body sides.
-# - At the end of the swing, the middle of the bucket is above the middle of the truck body.
+# - At the end of the swing, the middle of the bucket is above the middle of the truck body. (Replaced in part 2:
+#   now the falling soil is centred.)
 # - The full bucket's tip line stays level all the way: the script corrects the curl at every frame, because
 #   raising the boom turns the stick, and the stick carries the bucket with it.
 # - New checks: the bucket and the stick against the truck at every frame; no part of the machine inside the truck;
@@ -37,6 +65,7 @@
 #   sand or muddy clay stays in. (Level TEETH were not enough: the opening still leaned 43 deg towards the
 #   machine, and wet material would pour out.) So a new "curl" phase closes the full bucket in the pit, and
 #   new checks hold the tip line level at every frame from the end of the curl to the end of the swing.
+# Note on JCB above: the JS300 manual gives that advice for large, heavy loads.
 
 import os
 import bpy
@@ -55,6 +84,9 @@ FILL_S = (2.0, 4.0)    # seconds: the stick drags the bucket through the soil to
 CURL_S = (0.6, 1.2)    # seconds: the full bucket closes until its tip line is level, still in the pit
 LIFT_S = (1.5, 3.0)    # seconds: the bucket rises out of the pit with its tip line kept level
 SWING_S = (3.0, 6.0)   # seconds: the loaded swing
+OPEN_S = (1.0, 2.0)    # seconds: the bucket opens over the truck (the dump). Our choice: in a mining example the
+                       # dump took about a quarter of the swing time (3 s against 11.5 s, US patent 7,832,126)
+HOLD_S = (0.3, 0.6)    # seconds: the bucket stays fully open while the last soil falls out (our choice)
 SWING_DEG = 90         # swing angle in degrees; positive = to the operator's left
 # End of each dig phase, measured from the START pose: (reach change m, height change m, bucket curl deg from rest).
 # Curl: negative = the bucket opens, positive = it closes. Designed on 5 Nov 2026 from where the teeth must be.
@@ -70,6 +102,7 @@ TIP_LINE_TOLERANCE = 5.0    # from the end of the curl to the end of the swing, 
 # The bucket's real range against the stick, measured from the model on 5 Nov 2026 (curl from rest, degrees):
 CURL_LIMITS = (-146.0, 22.75)   # open: the bucket cylinder is fully closed; close: the bucket's back touches the stick
 CURL_MARGIN = 5.0               # stay this far from both limits
+curl_ok = (CURL_LIMITS[0] + CURL_MARGIN, CURL_LIMITS[1] - CURL_MARGIN)   # the curl we allow
 # The pit: distances along the arm's direction at the start, from the swing axis (metres)
 PIT_NEAR, PIT_FAR = 4.3, 10.4
 PIT_HALF_WIDTH = 1.3            # the bucket is 1.5 m wide: 0.55 m of room on each side
@@ -84,6 +117,15 @@ CAB_LENGTH, CAB_GAP, CAB_TOP = 2.3, 0.3, 3.24
 CLEARANCE = 0.5                 # over the truck, the bucket's lowest point stays this far above the body sides (our choice)
 EXTRA = 0.10                    # the swing ends this much higher than CLEARANCE asks, as a safety margin
 RAISE_END = 0.5                 # the boom finishes rising when this share of the swing time has passed
+# The dump (part 2):
+POUR_TILT = 30.0                # the soil pours once the tip line is this far below level (loose earth: 28 deg)
+DUMP_PULL = 0.6                 # while the bucket opens, the stick pulls the bucket pin this far towards the machine
+POUR_MARGIN = 0.10              # the falling soil lands at least this far inside the body's walls and ends (our choice)
+CYL_SPARE = 0.02                # fully open: the bucket cylinder stays this far above its shortest allowed length
+POUR_HIGH = 0.90                # while the soil pours, the bucket's lowest point stays at most this far above the
+                                # sides (not from height); never closer than CLEARANCE (our choice)
+HEAP_ALONG, HEAP_HEIGHT = 1.2, 0.5   # the heap in the truck: half-length along the body, and height (our choice)
+STREAM_THICK = 0.25             # the falling soil: thickness across the body (our choice)
 # Our safety margins for the hydraulic cylinders (our choice, not from a standard):
 ROD_OVERLAP = 0.15              # at full extension, keep at least 0.15 m of the rod inside the barrel
 ROD_BOTTOM = 0.05               # at full retraction, keep the rod end 0.05 m from the barrel bottom
@@ -224,6 +266,8 @@ def make_truck():
             p = truck_mid + u_along * a + u_across * s
             verts.append((float(p[0]), float(p[1]), ground_z + z))
         for f in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]:
+            if name == "body" and f == (4, 5, 6, 7):
+                continue                          # the body is open on top, so we can see the soil fall in
             faces.append(tuple(base + i for i in f))
             mats.append(k)
     mesh = bpy.data.meshes.new("GIF Truck")
@@ -238,6 +282,50 @@ def make_truck():
 
 
 make_truck()
+for old_name in ("GIF Load", "GIF Heap", "GIF Pour"):     # soil stand-ins from an earlier run
+    old = bpy.data.objects.get(old_name)
+    if old is not None:
+        bpy.data.objects.remove(old, do_unlink=True)
+
+
+# A dome (half of an egg shape) with its flat base on its origin: a, b = half-sizes along its x and y, c = height.
+def make_dome(name, a, b, c, material, rings=8, segs=32):
+    verts = [(0.0, 0.0, 0.0)]                                     # the middle of the flat base
+    for j in range(rings):
+        e = 0.5 * math.pi * j / rings
+        for i in range(segs):
+            t = 2 * math.pi * i / segs
+            verts.append((a * math.cos(e) * math.cos(t), b * math.cos(e) * math.sin(t), c * math.sin(e)))
+    verts.append((0.0, 0.0, c))                                   # the top
+    top = len(verts) - 1
+    faces = [(0, 1 + (i + 1) % segs, 1 + i) for i in range(segs)]  # the flat base
+    for j in range(rings - 1):
+        for i in range(segs):
+            p, q = 1 + j * segs + i, 1 + j * segs + (i + 1) % segs
+            faces.append((p, q, q + segs, p + segs))
+    last = 1 + (rings - 1) * segs
+    faces += [(last + i, last + (i + 1) % segs, top) for i in range(segs)]
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.materials.append(material)
+    mesh.update()
+    ob = bpy.data.objects.new(name, mesh)
+    scene.collection.objects.link(ob)
+    return ob
+
+
+# A box 1 x 1 x 1 m with its origin in the middle of its bottom face (for the falling soil).
+def make_box(name, material):
+    verts = [(-0.5, -0.5, 0.0), (0.5, -0.5, 0.0), (0.5, 0.5, 0.0), (-0.5, 0.5, 0.0),
+             (-0.5, -0.5, 1.0), (0.5, -0.5, 1.0), (0.5, 0.5, 1.0), (-0.5, 0.5, 1.0)]
+    faces = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.materials.append(material)
+    mesh.update()
+    ob = bpy.data.objects.new(name, mesh)
+    scene.collection.objects.link(ob)
+    return ob
 
 
 # ---------- 5. Tools ----------
@@ -292,7 +380,8 @@ def angle_between(q1, q2):
 # Signed curl from rest: the turn of the bucket against the stick, about the bucket's hinge (its X axis).
 def curl_of(rel):
     axis, angle = (rel_rest.inverted() @ rel).to_axis_angle()
-    return math.degrees(angle) * (1 if axis.x >= 0 else -1)
+    curl = math.degrees(angle) * (1 if axis.x >= 0 else -1)
+    return (curl + 180.0) % 360.0 - 180.0    # the same turn, always written between -180 and +180 deg
 
 
 # Slow in, slow out: 0 -> 0, 0.5 -> 0.5, 1 -> 1, with zero speed at both ends.
@@ -382,6 +471,19 @@ def bucket_angles(m):
     return side_angle(tip - m["pin"]), side_angle(tooth), tip.z - ground_z
 
 
+# The lowest point of the bucket above the ground (call measure() first).
+def bucket_low():
+    return float(np.vstack([world_points(n) for n in BUCKET_PARTS])[:, 2].min() - ground_z)
+
+
+# The curl that makes the full bucket's tip line level with the bucket pin at `target` (Newton steps).
+def level_curl_at(target, curl):
+    for _ in range(3):
+        set_sphere(target, curl)
+        curl -= bucket_angles(measure())[0] / tip_per_curl
+    return curl
+
+
 # ---------- 6. Rest measurements, and the rig check ----------
 m0 = measure()                                  # the rig at rest
 rel_rest = m0["rel"]
@@ -422,6 +524,42 @@ low_lift = float(bucket_pts[:, 2].min() - ground_z)          # the bucket's lowe
 out_lift = (pin_lift[:2] - c2) / np.linalg.norm(pin_lift[:2] - c2)   # along the arm, away from the machine
 along_arm = (bucket_pts[:, :2] - pin_lift[:2]) @ out_lift
 mid_offset = float((along_arm.min() + along_arm.max()) / 2)  # middle of the bucket minus the pin, along the arm
+# The bucket's size, seen from the side and from the front (for the dump and for the load in the bucket).
+hinge = m_lift["bucket_world"].to_3x3().col[0].normalized()   # the bucket's hinge axis (its X axis), level
+tip_lift = m_lift["bucket_world"] @ tip_in_bucket
+v_tip = tip_lift - m_lift["pin"]
+v_side = v_tip - hinge * v_tip.dot(hinge)                     # the pin -> teeth tip line, seen from the side
+L_side = v_side.length                                        # how far the teeth tip is from the pin, from the side
+across_hinge = (bucket_pts - pin_lift) @ np.array(hinge)
+W_bucket = float(across_hinge.max() - across_hinge.min())     # the bucket's width
+hinge_mid = float((across_hinge.max() + across_hinge.min()) / 2)
+
+# The load in the bucket: a low dome of soil above the bucket's opening, which moves with the bucket.
+# It is a stand-in (real soil comes later). Sizes are our choice, from the bucket's own size.
+LOAD = (0.30 * L_side, 0.38 * W_bucket, 0.40)                 # half-length, half-width, height (metres)
+to_teeth = Vector((v_side.x, v_side.y, 0.0)).normalized()     # level, from the pin towards the teeth
+load_y = hinge.copy()
+if to_teeth.cross(load_y).z < 0:                              # keep the dome's own z axis pointing up
+    load_y = -load_y
+load_z = to_teeth.cross(load_y)
+load_base = m_lift["pin"] + to_teeth * (0.45 * L_side) + hinge * hinge_mid + Vector((0.0, 0.0, -0.10))
+load_place = Matrix(((to_teeth.x, load_y.x, load_z.x, load_base.x),
+                     (to_teeth.y, load_y.y, load_z.y, load_base.y),
+                     (to_teeth.z, load_y.z, load_z.z, load_base.z),
+                     (0.0, 0.0, 0.0, 1.0)))
+load = make_dome("GIF Load", *LOAD, soil("GIF Soil Dug", (0.07, 0.04, 0.025)))
+load.parent = arm
+load.parent_type = 'BONE'
+load.parent_bone = "Bucket Main"
+load.matrix_parent_inverse = Matrix.Identity(4)
+load.matrix_basis = Matrix.Identity(4)
+bpy.context.view_layer.update()
+follow = load.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.copy()   # where the bone holds it
+load.matrix_basis = follow.inverted() @ load_place
+bpy.context.view_layer.update()
+load_error_cm = (load.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.translation
+                 - load_base).length * 100
+load_scale = load.scale.copy()                                # its full size (the keyframes multiply this)
 # How the tip line answers the curl: try 2 deg more and see how much the tip line turns.
 tl_a = bucket_angles(m_lift)[0]
 set_sphere(place(LIFT[0], LIFT[1]), LIFT[2] + 2)
@@ -430,10 +568,30 @@ tip_per_curl = (tl_b - tl_a) / 2                              # about +1 or -1
 if abs(tip_per_curl) < 0.3:
     raise RuntimeError(f"The tip line hardly answers the curl ({tip_per_curl:+.2f} deg per deg): send me this message.")
 set_sphere(start, 0)
-# The end of the swing: the middle of the bucket above the middle of the body,
-# and the bucket's lowest point CLEARANCE + EXTRA above the body sides.
-DUMP_REACH = (TRUCK_REACH - mid_offset) - r0                  # reach change from START, like LIFT[0]
-DUMP_HEIGHT = (ground_z + BODY_TOP + CLEARANCE + EXTRA + hang) - start.z   # height change from START, like LIFT[1]
+# The end of the swing: the bucket's lowest point CLEARANCE + EXTRA above the body sides (part 1).
+# Where the swing ends across the body (DUMP_REACH) is found in 7b, from where the soil falls during the dump.
+LOW_TARGET = BODY_TOP + CLEARANCE + EXTRA                     # the bucket's lowest point above the ground, at the truck
+DUMP_HEIGHT = (ground_z + LOW_TARGET + hang) - start.z        # height change from START, like LIFT[1]
+
+# 6c. How far the bucket may open: open it 0.5 deg at a time until the next step would pass a limit:
+# our curl limit, the bucket cylinder's shortest allowed length (plus CYL_SPARE), or the bucket links.
+# The bucket cylinder joins the stick to the bucket, so its length depends only on the curl.
+lift_target = place(LIFT[0], LIFT[1])
+C_DUMP = float(LIFT[2])
+open_limit = f"our curl limit ({curl_ok[0]:.1f} deg, 5 deg from the real end)"
+while C_DUMP - 0.5 >= curl_ok[0] + 0.5:
+    set_sphere(lift_target, C_DUMP - 0.5)
+    m = measure()
+    if m["cyl"]["bucket cylinder"] < stroke["bucket cylinder"][0] + CYL_SPARE:
+        open_limit = "the bucket cylinder's shortest allowed length"
+        break
+    if m["bend"] * bend_rest <= 0 or m["link_gap"] > 0.02:
+        open_limit = "the bucket links"
+        break
+    C_DUMP -= 0.5
+set_sphere(lift_target, C_DUMP)
+cyl_open = measure()["cyl"]["bucket cylinder"]
+set_sphere(start, 0)
 
 
 # ---------- 7. Random speed: draw a duration for each phase ----------
@@ -447,6 +605,8 @@ n_fill = frames_for(FILL_S)
 n_curl = frames_for(CURL_S)
 n_lift = frames_for(LIFT_S)
 n_swing = frames_for(SWING_S)
+n_open = frames_for(OPEN_S)     # drawn after the others, so seed 1 keeps the same dig and swing as part 1
+n_hold = frames_for(HOLD_S)
 f_reach = 1 + n_reach
 f_lower = f_reach + n_lower
 f_fill = f_lower + n_fill
@@ -454,6 +614,70 @@ f_curl = f_fill + n_curl
 f_lift = f_curl + n_lift        # last frame of the dig
 f_end = f_lift + n_swing        # last frame of the swing
 f_raise = f_lift + max(1, round(n_swing * RAISE_END))   # the boom has finished rising
+f_open = f_end + n_open         # the bucket is fully open
+f_dump_end = f_open + n_hold    # last frame of the dump (and of the clip)
+
+
+# 7b. Plan the dump, for a swing that ends with the bucket pin r_pin metres from the swing axis.
+# At every frame of the opening: the curl (eased from level to fully open), the pin pulled in by the stick
+# (eased), and the boom lift that keeps the bucket's lowest point at LOW_TARGET (Newton steps, then smoothed).
+# Returns one entry per dump frame, and where the falling soil lands (the teeth tip, the lowest edge of the opening).
+def plan_dump(r_pin, c_end):
+    reach_end = r_pin - r0
+    steps, need, lift = [], [], 0.0
+    for k in range(1, n_open + 1):
+        e = ease(k / n_open)
+        curl = c_end + (C_DUMP - c_end) * e
+        reach = reach_end - DUMP_PULL * e
+        for _ in range(3):
+            set_sphere(place(reach, DUMP_HEIGHT + lift, SWING_DEG), curl)
+            measure()
+            lift = min(1.5, lift + LOW_TARGET - bucket_low())   # 1.5 m cap: if the arm cannot reach, the report shows it
+        steps.append((reach, curl))
+        need.append(max(0.0, lift))      # never lower than at the end of the swing
+    # The boom only goes up during the dump: keep the largest lift needed so far. Then soften its corners
+    # (an average over 5 frames), but never below what a frame needs.
+    top = max(need)
+    held, run = [], 0.0
+    for n in need:
+        run = max(run, n)
+        held.append(run)
+    lifts = []
+    for k in range(n_open):
+        window = held[max(0, k - 2): k + 3]
+        lifts.append(max(held[k], sum(window) / len(window)))
+    path = "softened"
+    plan = []
+    for k in range(n_open):
+        reach, curl = steps[k]
+        pos = place(reach, DUMP_HEIGHT + lifts[k], SWING_DEG)
+        set_sphere(pos, curl)
+        m = measure()
+        tip = m["bucket_world"] @ tip_in_bucket
+        _, s_tip, z_tip = truck_coords(np.array([[tip.x, tip.y, tip.z]]))
+        a_b, _, _ = truck_coords(np.vstack([world_points(n) for n in BUCKET_PARTS]))
+        plan.append({"pos": pos, "curl": curl, "tip_line": bucket_angles(m)[0], "lift": lifts[k],
+                     "lip": (float(s_tip[0]), float(z_tip[0])), "along": float((a_b.min() + a_b.max()) / 2)})
+    plan += [dict(plan[-1]) for _ in range(n_hold)]   # held fully open
+    set_sphere(start, 0)
+    pour = [i for i, p in enumerate(plan) if p["tip_line"] <= -POUR_TILT]
+    if not pour:
+        raise RuntimeError(f"The bucket never tipped {POUR_TILT:.0f} deg below level, so no soil would pour out: "
+                           "send me this message.")
+    first = pour[0]
+    lips = [p["lip"][0] for p in plan[first:]]
+    return {"plan": plan, "first": first, "s_min": min(lips), "s_max": max(lips), "top": top, "path": path}
+
+
+# Where should the swing end? Move the pin across until the falling soil is centred across the body.
+# First guess: a little outside the body's middle (the teeth swing towards the machine before they pour).
+# Moving the pin outwards moves the falling soil outwards by about the same distance, so two corrections are enough.
+r_pin = TRUCK_REACH + 0.6
+for _ in range(2):
+    end_target = place(r_pin - r0, DUMP_HEIGHT, SWING_DEG)
+    trial = plan_dump(r_pin, level_curl_at(end_target, LIFT[2]))
+    r_pin -= (trial["s_min"] + trial["s_max"]) / 2
+DUMP_REACH = r_pin - r0                                       # reach change from START, like LIFT[0]
 
 
 # During the swing: (reach change, height change, swing angle). The swing and the reach change are eased over
@@ -483,6 +707,12 @@ for frame in range(f_lift + 1, f_end + 1):
     level_curl[frame] = curl_now
 set_sphere(start, 0)
 
+# The final dump plan, starting from the curl the swing really ends with (so there is no jump at frame f_end + 1).
+dump = plan_dump(r_pin, level_curl[f_end])
+plan = dump["plan"]
+f_pour = f_end + 1 + dump["first"]           # the first frame with soil falling
+pour_frames = list(range(f_pour, f_dump_end + 1))
+
 
 # The dig pose at any frame: eased straight-line steps between the phase ends.
 START = (0.0, 0.0, 0.0)
@@ -502,28 +732,107 @@ def designed(frame):                             # (target position, designed cu
     if frame <= f_lift:
         d_reach, d_height, curl = dig_at(frame)
         return place(d_reach, d_height), curl
-    dr, dh, sw = swing_pose(frame)
-    return place(dr, dh, sw), level_curl[frame]
+    if frame <= f_end:
+        dr, dh, sw = swing_pose(frame)
+        return place(dr, dh, sw), level_curl[frame]
+    p = plan[frame - f_end - 1]
+    return p["pos"], p["curl"]
+
+
+def cab_designed(frame):                         # the cab angle we expect at any frame
+    if frame <= f_lift:
+        return 0.0
+    return swing_at(frame) if frame <= f_end else float(SWING_DEG)
 
 
 # ---------- 8. Keyframes: one key at every frame ----------
-for frame in range(1, f_end + 1):
+for frame in range(1, f_dump_end + 1):
     target, curl = designed(frame)
     set_sphere(target, curl, frame=frame)
 scene.frame_start = 1
-scene.frame_end = f_end
-scene["dig_swing_keys"] = [1, f_reach, f_lower, f_fill, f_curl, f_lift, f_raise, f_end]   # render_gif.py previews these
+scene.frame_end = f_dump_end
+scene["dig_swing_keys"] = [1, f_reach, f_lower, f_fill, f_curl, f_lift, f_raise, f_end,
+                           f_pour, f_open, f_dump_end]   # render_gif.py previews these
+
+
+# 8b. The soil stand-ins. Their sizes change so that their VOLUME changes steadily (volume goes with size cubed).
+def truck_point(along, across, height):          # truck directions -> world position
+    p = truck_mid + u_along * along + u_across * across
+    return Vector((float(p[0]), float(p[1]), ground_z + height))
+
+
+def key_size(ob, frame, size, full=None):
+    full = full if full is not None else Vector((1.0, 1.0, 1.0))
+    ob.scale = Vector((full.x * size, full.y * size, full.z * size))
+    ob.keyframe_insert("scale", frame=frame)
+
+
+# The load in the bucket: none until the bucket enters the soil, it fills during the fill and the curl,
+# and it leaves during the pour.
+key_size(load, 1, 0.0, load_scale)
+key_size(load, f_lower, 0.0, load_scale)
+for frame in range(f_lower + 1, f_curl + 1):
+    key_size(load, frame, ((frame - f_lower) / (f_curl - f_lower)) ** (1 / 3), load_scale)
+key_size(load, f_pour - 1, 1.0, load_scale)
+n_pour = len(pour_frames)
+for i, frame in enumerate(pour_frames):
+    key_size(load, frame, (1 - (i + 1) / n_pour) ** (1 / 3), load_scale)
+
+# The heap in the truck: on the body floor, under the middle of where the soil falls; it grows as the load leaves.
+s_lo, s_hi = dump["s_min"], dump["s_max"]
+heap_across = min(BODY_WIDTH / 2 - 0.10, (s_hi - s_lo) / 2 + 0.15)
+heap_along_mid = float(np.mean([plan[f - f_end - 1]["along"] for f in pour_frames]))
+heap_across_mid = (s_lo + s_hi) / 2
+heap = make_dome("GIF Heap", HEAP_ALONG, heap_across, HEAP_HEIGHT, soil("GIF Soil Dug", (0.07, 0.04, 0.025)))
+heap.location = truck_point(heap_along_mid, heap_across_mid, BODY_FLOOR + 0.01)   # 1 cm above the floor, so the two faces do not flicker
+heap.rotation_euler = (0.0, 0.0, truck_bearing + math.pi / 2)    # its own x axis along the truck
+key_size(heap, 1, 0.0)
+key_size(heap, f_pour - 1, 0.0)
+heap_size = {}
+for i, frame in enumerate(pour_frames):
+    heap_size[frame] = ((i + 1) / n_pour) ** (1 / 3)
+    key_size(heap, frame, heap_size[frame])
+
+# The falling soil: a curtain from the teeth tip (the lowest edge of the opening) down to the heap.
+stream = make_box("GIF Pour", soil("GIF Soil Dug", (0.07, 0.04, 0.025)))
+stream.rotation_euler = (0.0, 0.0, truck_bearing)   # its own x axis across the truck, y along it
+stream_width = 0.7 * W_bucket
+
+
+def heap_top(across, size):                       # the heap's height under a point, at a given size
+    r = (across - heap_across_mid) / max(1e-6, heap_across * size)
+    return BODY_FLOOR + 0.01 + HEAP_HEIGHT * size * math.sqrt(max(0.0, 1 - r * r))
+
+
+stream.location = truck_point(0.0, 0.0, BODY_FLOOR)
+stream.scale = (0.0, 0.0, 0.0)
+stream.keyframe_insert("location", frame=1)
+stream.keyframe_insert("scale", frame=1)
+stream.keyframe_insert("location", frame=f_pour - 1)
+stream.keyframe_insert("scale", frame=f_pour - 1)
+for frame in pour_frames[:-1]:
+    p = plan[frame - f_end - 1]
+    lip_across, lip_height = p["lip"]
+    bottom = heap_top(lip_across, heap_size[frame])
+    stream.location = truck_point(p["along"], lip_across, bottom)
+    stream.scale = (STREAM_THICK, stream_width, max(0.0, lip_height - bottom))
+    stream.keyframe_insert("location", frame=frame)
+    stream.keyframe_insert("scale", frame=frame)
+stream.scale = (0.0, 0.0, 0.0)                    # the bucket is empty at the last frame
+stream.keyframe_insert("scale", frame=f_dump_end)
 
 # ---------- 9. Checks ----------
-# 9a. At EVERY frame: reach gap, curl range, cylinder strokes, bucket links, ground and pit.
-curl_ok = (CURL_LIMITS[0] + CURL_MARGIN, CURL_LIMITS[1] - CURL_MARGIN)
+# 9a. At EVERY frame: reach gap, curl range, cylinder strokes, bucket links, ground and pit, truck;
+# during the dump also: no swing, where the soil falls, and how high the bucket is above the sides.
 worst = {"gap": (0.0, 1), "curl_min": (0.0, 1), "curl_max": (0.0, 1),
          "bucket_ground": (9.0, 1), "stick_ground": (9.0, 1), "link_gap": (0.0, 1),
-         "tip_drop": (0.0, f_fill), "tip_level": (0.0, f_curl), "truck_gap": (9.0, 0)}
+         "tip_drop": (0.0, f_fill), "tip_level": (0.0, f_curl), "truck_gap": (9.0, 0),
+         "dump_swing": (0.0, f_end), "pour_low": (9.0, f_pour), "pour_high": (-9.0, f_pour)}
+pour_seen = {"s_min": 9.0, "s_max": -9.0, "a_min": 9.0, "a_max": -9.0}   # where the falling soil is (truck directions)
 highest_tip = None               # during the curl: the highest tip line so far
 cyl_seen = {name: [9.0, 0.0] for name in CYLINDERS}
 link_flips = []
-for frame in range(1, f_end + 1):
+for frame in range(1, f_dump_end + 1):
     scene.frame_set(frame)
     m = measure()
     target, _ = designed(frame)
@@ -555,10 +864,28 @@ for frame in range(1, f_end + 1):
         highest_tip = tl if highest_tip is None else max(highest_tip, tl)
         if highest_tip - tl > worst["tip_drop"][0]:
             worst["tip_drop"] = (highest_tip - tl, frame)
-    if frame >= f_curl:                          # lift and swing: the tip line must stay level
+    if f_curl <= frame <= f_end:                 # lift and swing: the tip line must stay level
         tl = bucket_angles(m)[0]
         if abs(tl) > abs(worst["tip_level"][0]):
             worst["tip_level"] = (tl, frame)
+    if frame > f_end:                            # the dump: the cab must not swing
+        turn = abs((m["cab"] - m0["cab"]) - SWING_DEG)
+        if turn > worst["dump_swing"][0]:
+            worst["dump_swing"] = (turn, frame)
+    if f_pour <= frame < f_dump_end:             # soil falling: from the teeth tip, straight down
+        tip = m["bucket_world"] @ tip_in_bucket
+        _, s_tip, _ = truck_coords(np.array([[tip.x, tip.y, tip.z]]))
+        a_b, _, _ = truck_coords(np.vstack([world_points(n) for n in BUCKET_PARTS]))
+        a_mid = float((a_b.min() + a_b.max()) / 2)
+        pour_seen["s_min"] = min(pour_seen["s_min"], float(s_tip[0]))
+        pour_seen["s_max"] = max(pour_seen["s_max"], float(s_tip[0]))
+        pour_seen["a_min"] = min(pour_seen["a_min"], a_mid - stream_width / 2)
+        pour_seen["a_max"] = max(pour_seen["a_max"], a_mid + stream_width / 2)
+        low = bucket_low() - BODY_TOP            # the bucket's lowest point above the body sides
+        if low < worst["pour_low"][0]:
+            worst["pour_low"] = (low, frame)
+        if low > worst["pour_high"][0]:
+            worst["pour_high"] = (low, frame)
 
 every_frame = []
 ok = worst["gap"][0] < 2
@@ -604,6 +931,24 @@ else:
                        f"{worst['truck_gap'][0]:.2f} m at frame {worst['truck_gap'][1]}; needed {CLEARANCE:.2f}"
                        + (" -> OK" if ok else " -> PROBLEM"))
 all_ok = all_ok and ok
+ok = worst["dump_swing"][0] <= 0.5
+every_frame.append(f"No swing during the dump (frames {f_end + 1}-{f_dump_end}): the cab moved at most "
+                   f"{worst['dump_swing'][0]:.2f} deg from {SWING_DEG} deg; allowed 0.5" + (" -> OK" if ok else " -> PROBLEM"))
+all_ok = all_ok and ok
+s_room = BODY_WIDTH / 2 - POUR_MARGIN
+a_room = BODY_LENGTH / 2 - POUR_MARGIN
+ok = (-s_room <= pour_seen["s_min"] and pour_seen["s_max"] <= s_room
+      and -a_room <= pour_seen["a_min"] and pour_seen["a_max"] <= a_room)
+every_frame.append(f"Falling soil (frames {f_pour}-{f_dump_end - 1}): across {pour_seen['s_min']:+.2f} to "
+                   f"{pour_seen['s_max']:+.2f} m, along {pour_seen['a_min']:+.2f} to {pour_seen['a_max']:+.2f} m "
+                   f"from the middle of the body; allowed across +/-{s_room:.2f}, along +/-{a_room:.2f}"
+                   + (" -> OK" if ok else " -> PROBLEM"))
+all_ok = all_ok and ok
+ok = CLEARANCE <= worst["pour_low"][0] and worst["pour_high"][0] <= POUR_HIGH
+every_frame.append(f"Bucket while the soil falls: its lowest point {worst['pour_low'][0]:.2f} m (frame "
+                   f"{worst['pour_low'][1]}) to {worst['pour_high'][0]:.2f} m (frame {worst['pour_high'][1]}) above "
+                   f"the body sides; allowed {CLEARANCE:.2f} to {POUR_HIGH:.2f}" + (" -> OK" if ok else " -> PROBLEM"))
+all_ok = all_ok and ok
 
 # 9b. Key frames: target reached, cab angle, signed curl, tip line, teeth, teeth height, bucket-stick contact, twist.
 checks = [(f_reach, "arm out, bucket open"),
@@ -612,13 +957,16 @@ checks = [(f_reach, "arm out, bucket open"),
           (f_curl, "bucket closed, tip line level"),
           (f_lift, "lifted, swing starts"),
           (f_raise, "boom raised, still swinging"),
-          (f_end, "end of swing, above the truck")]
+          (f_end, "end of swing, above the truck"),
+          (f_pour, "the soil starts to fall"),
+          (f_open, "bucket fully open"),
+          (f_dump_end, "end of the dump, bucket empty")]
 results = []
 for frame, name in checks:
     scene.frame_set(frame)
     m = measure()
     target, curl_expected = designed(frame)
-    cab_expected = swing_at(frame) if frame > f_lift else 0.0
+    cab_expected = cab_designed(frame)
     miss_cm = (m["pin"] - target).length * 100
     cab_now = m["cab"] - m0["cab"]
     curl_now = curl_of(m["rel"])
@@ -633,10 +981,11 @@ for frame, name in checks:
                    f"bucket-stick contacts {touch} (at rest {contacts_rest})"
                    + (" -> OK" if ok else " -> PROBLEM"))
 
-# 9c. The truck: nothing of the machine inside it (at the start, when the boom is up, at the end),
-# and at the end of the swing the bucket above the middle of the body, at the planned height.
+# 9c. The truck: nothing of the machine inside it (at the start, when the boom is up, at the end of the swing,
+# when the bucket is fully open, at the end of the dump), and at the end of the swing the bucket over the body,
+# at the planned height.
 truck_results = []
-for frame in (1, f_raise, f_end):
+for frame in (1, f_raise, f_end, f_open, f_dump_end):
     scene.frame_set(frame)
     bpy.context.view_layer.update()
     n_in = inside_truck(MACHINE)
@@ -647,12 +996,14 @@ scene.frame_set(f_end)
 bpy.context.view_layer.update()
 a, s, z = truck_coords(np.vstack([world_points(n) for n in BUCKET_PARTS]))
 mid_along, mid_across = float((a.min() + a.max()) / 2), float((s.min() + s.max()) / 2)
-off_mid = math.hypot(mid_along, mid_across)
 above_sides = float(z.min()) - BODY_TOP
-ok = off_mid <= 0.30
+# Part 2 rule: the closed bucket arrives over the body, with its middle at least 0.5 m inside the walls and ends
+# (in part 1 it was over the middle; now the falling soil is centred instead, see 7b).
+ok = abs(mid_across) <= BODY_WIDTH / 2 - 0.5 and abs(mid_along) <= BODY_LENGTH / 2 - 0.5
 all_ok = all_ok and ok
-truck_results.append(f"frame {f_end}: middle of the bucket {off_mid:.2f} m from the middle of the body "
-                     f"(along {mid_along:+.2f}, across {mid_across:+.2f}); allowed 0.30" + (" -> OK" if ok else " -> PROBLEM"))
+truck_results.append(f"frame {f_end}: middle of the bucket along {mid_along:+.2f} m, across {mid_across:+.2f} m from "
+                     f"the middle of the body; allowed along +/-{BODY_LENGTH / 2 - 0.5:.2f}, across "
+                     f"+/-{BODY_WIDTH / 2 - 0.5:.2f}" + (" -> OK" if ok else " -> PROBLEM"))
 ok = CLEARANCE <= above_sides <= CLEARANCE + EXTRA + 0.20
 all_ok = all_ok and ok
 truck_results.append(f"frame {f_end}: bucket's lowest point {above_sides:.2f} m above the body sides "
@@ -667,8 +1018,17 @@ def sec(n):
     return n / FPS
 
 
+ok = load_error_cm < 2
+all_ok = all_ok and ok
+load_line = (f"Load in the bucket (object 'GIF Load', follows the bucket): placed {load_error_cm:.1f} cm from where we "
+             f"asked; dome {2 * LOAD[0]:.2f} x {2 * LOAD[1]:.2f} m, {LOAD[2]:.2f} m high"
+             + (" -> OK" if ok else " -> PROBLEM"))
+heap_volume = 2 / 3 * math.pi * HEAP_ALONG * heap_across * HEAP_HEIGHT
+lift_used = max(p["lift"] for p in plan)
+
 report = [
-    f"DIG, SWING AND RAISE TO THE TRUCK - TEST 4 (dump part 1) - seed {SEED}, {FPS} fps, {f_end} frames ({sec(f_end):.2f} s)",
+    f"DIG, SWING AND DUMP INTO THE TRUCK - TEST 4 (dump part 2) - seed {SEED}, {FPS} fps, {f_dump_end} frames "
+    f"({sec(f_dump_end):.2f} s)",
     f"Rig fix in memory: Copy Rotation on Bucket Main, mix {old_mix} -> {cr.mix_mode} (file not saved)",
     f"World points: sphere at rest ({start.x:.2f}, {start.y:.2f}, {start.z:.2f}), "
     f"swing axis point ({centre.x:.2f}, {centre.y:.2f}, {centre.z:.2f}); reach {r0:.2f} m",
@@ -682,19 +1042,34 @@ report = [
     f" + curl {sec(n_curl):.2f} s + lift {sec(n_lift):.2f} s = {sec(n_reach + n_lower + n_fill + n_curl + n_lift):.2f} s",
     f"Swing: {SWING_DEG} deg in {sec(n_swing):.2f} s (average {abs(SWING_DEG) / sec(n_swing):.1f} deg/s,"
     f" top {math.pi / 2 * abs(SWING_DEG) / sec(n_swing):.1f} deg/s); the boom finishes rising at frame {f_raise}",
+    f"Dump: the bucket opens in {sec(n_open):.2f} s and stays open {sec(n_hold):.2f} s; soil falls from frame "
+    f"{f_pour} to frame {f_dump_end - 1} ({sec(f_dump_end - f_pour):.2f} s)",
     "",
     f"Truck (object 'GIF Truck', in memory): body middle {TRUCK_REACH:.1f} m from the swing axis, body "
     f"{BODY_LENGTH:.1f} x {BODY_WIDTH:.1f} m, floor {BODY_FLOOR:.2f} m, sides {BODY_TOP:.2f} m, cab {CAB_TOP:.2f} m",
     f"Full bucket at the lift pose: lowest point {low_lift:.2f} m above the ground, {hang:.2f} m below its pin; "
     f"its middle is {mid_offset:+.2f} m from the pin along the arm; tip line turns {tip_per_curl:+.2f} deg per deg of curl",
+    f"Bucket size: teeth tip {L_side:.2f} m from the pin (seen from the side); width {W_bucket:.2f} m",
     f"End of swing (designed): pin {r0 + DUMP_REACH:.2f} m from the swing axis and {start.z + DUMP_HEIGHT - ground_z:.2f} m "
-    f"above the ground (lift pose: {r0 + LIFT[0]:.2f} m and {start.z + LIFT[1] - ground_z:.2f} m)",
+    f"above the ground (lift pose: {r0 + LIFT[0]:.2f} m and {start.z + LIFT[1] - ground_z:.2f} m); chosen so the "
+    f"falling soil is centred (body middle {TRUCK_REACH:.2f} m)",
     f"Curl that keeps the tip line level during the swing: {min(level_curl.values()):.1f} to {max(level_curl.values()):.1f} deg",
+    f"Fully open: curl {C_DUMP:.1f} deg, bucket cylinder {cyl_open:.2f} m (shortest allowed "
+    f"{stroke['bucket cylinder'][0]:.2f} m); stopped by {open_limit}",
+    f"During the dump: the stick pulls the pin {DUMP_PULL:.2f} m in; the boom lifts it up to {lift_used:.2f} m "
+    f"({dump['path']} path), to keep the bucket's lowest point {LOW_TARGET - BODY_TOP:.2f} m above the sides",
+    f"Soil starts to fall when the tip line is {POUR_TILT:.0f} deg below level; designed landing across "
+    f"{dump['s_min']:+.2f} to {dump['s_max']:+.2f} m from the middle of the body",
+    load_line,
+    f"Heap in the truck (object 'GIF Heap'): {2 * HEAP_ALONG:.2f} x {2 * heap_across:.2f} m, {HEAP_HEIGHT:.2f} m high, "
+    f"{heap_volume:.2f} m3; falling soil (object 'GIF Pour'): {STREAM_THICK:.2f} x {stream_width:.2f} m "
+    "(stand-ins; real soil comes later)",
     "",
     "Labels (frame 1 starts at 0.00 s)",
     "activity,first_frame,last_frame,start_s,end_s",
     f"dig,1,{f_lift},0.00,{sec(f_lift):.2f}",
     f"swing,{f_lift + 1},{f_end},{sec(f_lift):.2f},{sec(f_end):.2f}",
+    f"dump,{f_end + 1},{f_dump_end},{sec(f_end):.2f},{sec(f_dump_end):.2f}",
     "",
     "Checks at every frame",
 ] + every_frame + ["", "Checks at the key frames"] + results + ["", "Checks against the truck"] + truck_results + [
