@@ -1,3 +1,80 @@
+## 01-dec-26 - Dig, swing and dump into a truck (test 4)
+
+**Question**
+Can the Blender generator extend the first clip to a loading cycle up to the dump (dig, swing to a truck, dump into it), with every frame physically possible and labelled?
+
+**Expected**
+- Every check of test 3 still passes, now at every frame of the longer clip.
+- The bucket and stick stay at least 0.50 m above the truck while they pass over it, and never touch it.
+- The machine does not swing during the dump.
+- The falling soil lands inside the truck body.
+- Labels: dig, swing, dump.
+
+**Setup**
+- Model, Blender version and device: as test 3.
+- Script: `scripts/blender/dig_swing_dump.py`, built in three parts (part 1: commit f09adcb; part 2: commit 6f785e1; part 3: this entry). `dig_swing.py` (test 3) is unchanged.
+- Truck stand-in made of boxes, sized from published data: cab 3.24 m high (Renault C440 8x4 data sheet), body sides 2.6 m high (8x4 Scania tipper, UK fleet list), body 6.0 x 2.5 m, frame 1.1 m. The body is open on top. The truck stands on the operator's left (John Deere advice) with its cab at the far end (Caterpillar: do not load across the truck cab).
+- Soil stand-ins, without physics: a load in the bucket, a falling curtain under the teeth, and a heap that grows on the body floor (sizes change so that their volume changes steadily).
+- Comparison machine: Cat 336 (37 t). Its bucket tip radius (1.91 m with the 2.41 m3 bucket) is close to ours (1.96 m). Data sheet values used: swing speed 8.75 rpm, boom cylinder stroke 1440 mm (two cylinders, bore 150 mm), stick cylinder bore 170 mm, bucket cylinder stroke 1356 mm (bore 160 mm), main pump flow 558 L/min.
+
+**Settings**
+- Seed 1, 25 frames per second. Dig as in test 3. Swing 3.0-6.0 s, 90 degrees to the left; the boom raises the bucket during the swing (Komatsu US 9,309,650) and finishes at half the swing time.
+- Over the truck: the bucket's lowest point at least 0.50 m above the sides (our choice), planned 0.60 m (0.10 m margin).
+- Dump: open 1.0-2.0 s, then hold open 0.3-0.6 s; no swing during the dump (Caterpillar US 8,185,290). The bucket opens to the most open position allowed by our curl limit (-141 degrees), the bucket cylinder's shortest allowed length plus 0.02 m, and the bucket links. While it opens, the boom lifts the bucket to keep its lowest point 0.60 m above the sides, and the stick pulls the bucket pin 0.60 m towards the machine. The end of the swing is chosen by the script so that the falling soil is centred across the body.
+- Soil starts to fall when the tip line is 30 degrees below level (loose earth slides out of a tipped body at 28 degrees, Engineering ToolBox); it falls from the teeth, the lowest edge of the opening.
+- Every frame: the checks of test 3, plus mesh contacts with the real triangles (bucket-stick, bucket and stick against the truck, load against the stick), machine vertices inside the truck, and two bounds for what can happen between frames.
+
+**Results** (from `data/renders/dig_swing_dump_report.txt`, 1 Dec 2026: "RESULT: all checks passed")
+
+| Check (every frame) | Result | Allowed |
+|---|---|---|
+| Bucket pin against its target | largest gap 0.0 cm | under 2 cm |
+| Bucket curl from rest | -139.9 to 0.0 degrees | -141.0 to +17.8 degrees |
+| Boom cylinder length | 2.50-3.78 m | 2.46-3.99 m |
+| Stick cylinder length | 3.33-4.52 m | 2.94-5.00 m |
+| Bucket cylinder length | 2.43-3.54 m | 2.41-3.98 m |
+| Bucket links folded to the wrong side | 0 frames | 0 |
+| Bucket clearance to the ground or pit floor | 0.04 m (frame 176) | above 0 |
+| Tip line during the lift and swing (frames 195-360) | at most +2.1 degrees from level | 5 degrees |
+| Bucket and stick above the truck | 0.59 m (frame 323) | at least 0.50 m |
+| Mesh contacts: bucket-stick, bucket and stick-truck, load-stick | 0 of 414 frames | 0 |
+| Machine vertices inside the truck | 0 of 414 frames | 0 |
+| Swing during the dump (frames 361-414) | 0.00 degrees | 0.5 degrees |
+| Falling soil, across the body | -1.02 to +1.00 m from the middle | +/-1.15 m |
+| Bucket's lowest point while the soil falls | 0.60-0.75 m above the sides | 0.50-0.90 m |
+| Largest move of a bucket or stick vertex in one frame | 34.0 cm (frame 12) | under the smallest truck clearance (59 cm) |
+| Largest change of curl in one frame | 4.24 degrees (frame 381) | under the 5-degree curl margin |
+| Top swing speed | 32.4 degrees/s (frame 306) | Cat 336: 52.5 degrees/s |
+
+- Durations: dig 10.00 s; swing 4.36 s; dump 2.16 s (open 1.64 s, hold 0.52 s); soil falls from frame 374 to frame 413 (1.60 s).
+- Labels: dig = frames 1-251 (0.00-10.04 s); swing = frames 252-360 (10.04-14.40 s); dump = frames 361-414 (14.40-16.56 s).
+- End of the swing: bucket pin 6.85 m from the swing axis, 4.52 m above the ground. During the dump the boom lifted the pin up to 0.69 m.
+- For information (not checks): stroke used, boom 1.27 m (Cat 336: 1.44 m stroke), stick 1.18 m, bucket 1.11 m (Cat 336: 1.36 m); fastest rod speeds, boom 1.02 m/s (frame 12), stick 1.23 m/s (frame 27), bucket 1.12 m/s (frame 385).
+
+**Observations**
+- In Blender (29 Nov): the truck stands on the operator's left; the bucket opens over the truck, the soil falls and the heap grows; the bucket never touches the tipper.
+
+**History**
+- Part 1 (27 Nov): the swing to the truck with the boom rising; the swing ended with the middle of the closed bucket over the middle of the body. All checks passed.
+- Part 2 (27-29 Nov): drawing the dump before coding it showed two problems. (1) The teeth tip is 1.96 m from the pin, but the closed bucket hangs only 1.32 m below it, so if only the bucket opened, its teeth would dip about 6 cm below the top of the sides. (2) As the bucket opens, its teeth sweep about 2.4 m across a body 2.5 m wide. Fixes: the boom lifts during the dump, the stick pulls in 0.6 m, and the end of the swing is chosen so the soil is centred (this replaced part 1's rule; the end moved from 6.93 m to 6.85 m). The first run failed one check because the report wrote -140 degrees as +220 degrees (the same turn); the measurement now writes angles between -180 and +180 degrees.
+- Part 3 (29 Nov-1 Dec): mesh contacts at every frame instead of 11 key frames; checks at frames alone can miss a part passing through another between frames ("tunnelling"), so two bounds were added; the Cat 336 as a yardstick.
+
+**Interpretation**
+- Answer: yes, for one cycle up to the dump. Every frame passed every check, and the labels come from the script.
+- Closest margins: the curl change in one frame (4.24 of 5 degrees, during the dump); the bucket cylinder at full open (2.43 m against 2.41 m, by design); the boom cylinder (0.21 m of stroke left); the falling soil (0.13 m from the near limit).
+- New finding, not yet a check: speed. The fastest vertex moves 34 cm in one frame (8.5 m/s) during the reach at frame 12, and the fastest rod speeds are 1.0-1.2 m/s. Our rough estimate from the Cat 336 data sheet: 558 L/min of pump flow pushed into the head side of one cylinder gives about 0.26 m/s for the two boom cylinders, 0.41 m/s for the stick and 0.46 m/s for the bucket. Retracting, gravity-assisted motions and regeneration circuits can be faster, so this bound is uncertain, but our fastest motions (mainly the reach out of the transport pose) are probably two to four times faster than a real machine can move. For action recognition this matters, because a model learns from motion over time.
+
+**Limitations**
+- One seed, one camera, one truck position, one truck size; the truck is boxes and the soil is stand-ins.
+- No return swing yet; no bounding boxes or masks; speeds are reported but not checked.
+- Limits come from the model's geometry and are compared with one real machine only.
+
+**Next steps**
+- Add speed checks (rod speeds from pump flow and cylinder bores; teeth speed) and slow down the phases that break them, starting with the reach. Check published cycle times (for example, boom raising time) to confirm the bound.
+- Add the return swing, then travel and idle.
+- Render a new GIF with the truck in view.
+
+
 ## 07-nov-26 - First synthetic clip: dig and swing in Blender (test 3)
 
 **Question**

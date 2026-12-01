@@ -1,11 +1,11 @@
-# dig_swing_dump.py - Dig, swing to a truck while the boom rises, and dump into the truck (test 4, dump part 2, 27 Nov 2026)
+# dig_swing_dump.py - Dig, swing to a truck while the boom rises, and dump into the truck (test 4, dump part 3, 29 Nov 2026)
 # Model: "Excavator" by kurtismedia (Sketchfab), CC BY 4.0. Blender 4.2.
 # Safety: no internet, nothing saved in the .blend file. It changes only the open file in memory (keyframes,
 # one constraint setting, a ground with a pit, a truck made of boxes, and three soil stand-ins: the load in the
 # bucket, the falling soil and the heap in the truck). It WRITES one small text file, REPORT_FILE (inside your
 # project's data/ folder, which Git ignores), so that Claude can read the report directly.
 # Close Blender with "Don't Save". dig_swing.py (test 3, tag v0.2-first-clip) stays unchanged as our record,
-# and dump part 1 of this script is in Git (commit f09adcb).
+# and dump parts 1 and 2 of this script are in Git (commits f09adcb and 6f785e1).
 #
 # Changes from dump part 1 (dump part 2 of 3, 27 Nov 2026):
 # - The dump: at the truck the bucket opens (the bucket cylinder gets shorter), as far as its measured range
@@ -31,6 +31,18 @@
 #   body but never closer than CLEARANCE (JCB's JS300 manual: dump close to the bed, not from height).
 # - Fix after the first run (28 Nov 2026): the curl measurement wrote some open angles the long way round
 #   (+220 deg instead of -140 deg, which is the same turn). It now always writes them between -180 and +180 deg.
+#
+# Changes for dump part 3 of 3 (29 Nov 2026): every physics check at EVERY frame.
+# - Mesh contacts at every frame (not only at 11 key frames): bucket against stick, bucket and stick against the
+#   truck (real triangles), the load in the bucket against the stick; machine vertices inside the truck.
+# - Between two frames nothing is checked, and a fast part could pass through another unseen ("tunnelling" in
+#   discrete collision detection). So two new checks bound what can happen between frames: the largest distance any
+#   bucket or stick vertex moves in one frame must be smaller than the smallest clearance to the truck, and the
+#   largest change of curl in one frame must be smaller than our 5 deg curl margin.
+# - A real machine of the same size as a yardstick: our bucket's teeth tip is 1.96 m from its pin, close to the
+#   1.91 m bucket tip radius of a Cat 336 (37 t). The Cat 336 data sheet gives a swing speed of 8.75 rpm
+#   (52.5 deg/s), so our top swing speed must stay below it. The report also lists its cylinder strokes
+#   (boom 1440 mm, bucket 1356 mm) next to ours, for information.
 #
 # Changes from test 3 (dump part 1 of 3, 27 Nov 2026):
 # - A truck stands on the operator's left, where the swing ends. It is a stand-in made of boxes; a real truck
@@ -126,6 +138,9 @@ POUR_HIGH = 0.90                # while the soil pours, the bucket's lowest poin
                                 # sides (not from height); never closer than CLEARANCE (our choice)
 HEAP_ALONG, HEAP_HEIGHT = 1.2, 0.5   # the heap in the truck: half-length along the body, and height (our choice)
 STREAM_THICK = 0.25             # the falling soil: thickness across the body (our choice)
+# A real machine of about the same size, for comparison (Cat 336 technical specifications, Hawthorne Cat data sheet):
+REAL_SWING_RPM = 8.75           # Cat 336 swing speed, revolutions per minute (8.75 rpm = 52.5 deg/s)
+REAL_STROKE = {"boom cylinder": 1.440, "bucket cylinder": 1.356}   # Cat 336 cylinder strokes, metres
 # Our safety margins for the hydraulic cylinders (our choice, not from a standard):
 ROD_OVERLAP = 0.15              # at full extension, keep at least 0.15 m of the rod inside the barrel
 ROD_BOTTOM = 0.05               # at full retraction, keep the rod end 0.05 m from the barrel bottom
@@ -447,16 +462,20 @@ def inside_truck(parts):
     return count
 
 
-# Number of touching triangle pairs between the bucket and the stick (real meshes, with modifiers).
-def contacts():
+# A part's real triangles in world space, as a search tree (a BVH) that can find touching triangles quickly.
+def mesh_tree(name):
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    trees = {}
-    for name in BUCKET_PARTS + STICK_PARTS:
-        ob = bpy.data.objects[name].evaluated_get(depsgraph)
-        me = ob.to_mesh()
-        trees[name] = BVHTree.FromPolygons([ob.matrix_world @ v.co for v in me.vertices],
-                                           [tuple(p.vertices) for p in me.polygons])
-        ob.to_mesh_clear()
+    ob = bpy.data.objects[name].evaluated_get(depsgraph)
+    me = ob.to_mesh()
+    tree = BVHTree.FromPolygons([ob.matrix_world @ v.co for v in me.vertices],
+                                [tuple(p.vertices) for p in me.polygons])
+    ob.to_mesh_clear()
+    return tree
+
+
+# Number of touching triangle pairs between the bucket and the stick (real meshes, with modifiers).
+def contacts(trees=None):
+    trees = trees or {name: mesh_tree(name) for name in BUCKET_PARTS + STICK_PARTS}
     return sum(len(trees[b].overlap(trees[s])) for b in BUCKET_PARTS for s in STICK_PARTS)
 
 
@@ -508,6 +527,7 @@ for name, (p1, barrel, p2, rod) in CYLINDERS.items():
     stroke[name] = (barrel_along.min() + rod_along.max() + ROD_BOTTOM,
                     barrel_along.max() + rod_along.max() - ROD_OVERLAP)
 contacts_rest = contacts()
+truck_tree = mesh_tree("GIF Truck")             # the truck does not move, so its triangles are read once
 # Rig check: with "After Original", a swing must not twist the bucket.
 set_sphere(place(0, 0, SWING_DEG), 0)           # move the sphere round by the swing angle
 m1 = measure()
@@ -827,7 +847,12 @@ stream.keyframe_insert("scale", frame=f_dump_end)
 worst = {"gap": (0.0, 1), "curl_min": (0.0, 1), "curl_max": (0.0, 1),
          "bucket_ground": (9.0, 1), "stick_ground": (9.0, 1), "link_gap": (0.0, 1),
          "tip_drop": (0.0, f_fill), "tip_level": (0.0, f_curl), "truck_gap": (9.0, 0),
-         "dump_swing": (0.0, f_end), "pour_low": (9.0, f_pour), "pour_high": (-9.0, f_pour)}
+         "dump_swing": (0.0, f_end), "pour_low": (9.0, f_pour), "pour_high": (-9.0, f_pour),
+         "step": (0.0, 2), "curl_step": (0.0, 2), "swing_speed": (0.0, 2)}
+# Part 3: mesh contacts at every frame, and what can happen between two frames.
+contact_frames = {"bucket-stick": [], "bucket and stick - truck": [], "machine inside truck": [], "load - stick": []}
+cyl_speed = {name: (0.0, 2) for name in CYLINDERS}   # fastest rod movement (m/s) and its frame
+prev = None                                          # the previous frame's numbers
 pour_seen = {"s_min": 9.0, "s_max": -9.0, "a_min": 9.0, "a_max": -9.0}   # where the falling soil is (truck directions)
 highest_tip = None               # during the curl: the highest tip line so far
 cyl_seen = {name: [9.0, 0.0] for name in CYLINDERS}
@@ -859,6 +884,35 @@ for frame in range(1, f_dump_end + 1):
     gt = truck_gap(BUCKET_PARTS + STICK_PARTS)       # None while the bucket and the stick are not over the truck
     if gt is not None and gt < worst["truck_gap"][0]:
         worst["truck_gap"] = (gt, frame)
+    # Real triangles touching, at every frame (part 3).
+    trees = {name: mesh_tree(name) for name in BUCKET_PARTS + STICK_PARTS}
+    if contacts(trees) > contacts_rest:
+        contact_frames["bucket-stick"].append(frame)
+    if sum(len(tree.overlap(truck_tree)) for tree in trees.values()) > 0:
+        contact_frames["bucket and stick - truck"].append(frame)
+    if inside_truck(MACHINE) > 0:
+        contact_frames["machine inside truck"].append(frame)
+    load_size = load.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.to_scale()
+    if min(load_size) > 1e-3:                        # only while the load can be seen
+        load_tree = mesh_tree("GIF Load")
+        if sum(len(load_tree.overlap(trees[name])) for name in STICK_PARTS) > 0:
+            contact_frames["load - stick"].append(frame)
+    # Between this frame and the previous one (part 3).
+    pts_now = np.vstack([world_points(name) for name in BUCKET_PARTS + STICK_PARTS])
+    if prev is not None:
+        step = float(np.linalg.norm(pts_now - prev["pts"], axis=1).max())
+        if step > worst["step"][0]:
+            worst["step"] = (step, frame)
+        if abs(curl - prev["curl"]) > worst["curl_step"][0]:
+            worst["curl_step"] = (abs(curl - prev["curl"]), frame)
+        turn_speed = abs(m["cab"] - prev["cab"]) * FPS        # degrees per second
+        if turn_speed > worst["swing_speed"][0]:
+            worst["swing_speed"] = (turn_speed, frame)
+        for name, length in m["cyl"].items():
+            speed = abs(length - prev["cyl"][name]) * FPS        # metres per second
+            if speed > cyl_speed[name][0]:
+                cyl_speed[name] = (speed, frame)
+    prev = {"pts": pts_now, "curl": curl, "cab": m["cab"], "cyl": dict(m["cyl"])}
     if f_fill <= frame <= f_curl:                # full bucket closing: its tip line may only go up
         tl = bucket_angles(m)[0]
         highest_tip = tl if highest_tip is None else max(highest_tip, tl)
@@ -949,6 +1003,37 @@ every_frame.append(f"Bucket while the soil falls: its lowest point {worst['pour_
                    f"{worst['pour_low'][1]}) to {worst['pour_high'][0]:.2f} m (frame {worst['pour_high'][1]}) above "
                    f"the body sides; allowed {CLEARANCE:.2f} to {POUR_HIGH:.2f}" + (" -> OK" if ok else " -> PROBLEM"))
 all_ok = all_ok and ok
+# Part 3: real triangles at every frame.
+for name, frames in contact_frames.items():
+    ok = not frames
+    all_ok = all_ok and ok
+    every_frame.append(f"Mesh contact, {name}: {len(frames)} of {f_dump_end} frames"
+                       + (f" (first {frames[0]}, last {frames[-1]})" if frames else "") + "; allowed 0"
+                       + (" -> OK" if ok else " -> PROBLEM"))
+# Part 3: between two frames.
+gap_min = worst["truck_gap"][0]
+ok = worst["step"][0] < gap_min
+all_ok = all_ok and ok
+every_frame.append(f"Between frames: the largest move of a bucket or stick vertex in one frame is "
+                   f"{worst['step'][0] * 100:.1f} cm (frame {worst['step'][1]}); smallest clearance to the truck "
+                   f"{gap_min * 100:.0f} cm, so nothing can pass through the truck unseen between frames"
+                   + (" -> OK" if ok else " -> PROBLEM"))
+ok = worst["curl_step"][0] < CURL_MARGIN
+all_ok = all_ok and ok
+every_frame.append(f"Between frames: the largest change of curl in one frame is {worst['curl_step'][0]:.2f} deg "
+                   f"(frame {worst['curl_step'][1]}); our curl margin is {CURL_MARGIN:.0f} deg, so the bucket cannot "
+                   "reach its real limits between frames" + (" -> OK" if ok else " -> PROBLEM"))
+real_speed = REAL_SWING_RPM * 6.0                    # rpm -> degrees per second
+ok = worst["swing_speed"][0] <= real_speed
+all_ok = all_ok and ok
+every_frame.append(f"Swing speed: top {worst['swing_speed'][0]:.1f} deg/s (frame {worst['swing_speed'][1]}); a Cat 336 "
+                   f"swings at {real_speed:.1f} deg/s ({REAL_SWING_RPM} rpm, its data sheet)" + (" -> OK" if ok else " -> PROBLEM"))
+real_lines = []
+for name in CYLINDERS:
+    lo, hi = cyl_seen[name]
+    real = (f"; a Cat 336 {name} has a {REAL_STROKE[name]:.2f} m stroke" if name in REAL_STROKE else "")
+    real_lines.append(f"{name}: used {hi - lo:.2f} m of a {stroke[name][1] - stroke[name][0]:.2f} m allowed stroke{real}; "
+                      f"fastest rod speed {cyl_speed[name][0]:.2f} m/s (frame {cyl_speed[name][1]})")
 
 # 9b. Key frames: target reached, cab angle, signed curl, tip line, teeth, teeth height, bucket-stick contact, twist.
 checks = [(f_reach, "arm out, bucket open"),
@@ -1027,7 +1112,7 @@ heap_volume = 2 / 3 * math.pi * HEAP_ALONG * heap_across * HEAP_HEIGHT
 lift_used = max(p["lift"] for p in plan)
 
 report = [
-    f"DIG, SWING AND DUMP INTO THE TRUCK - TEST 4 (dump part 2) - seed {SEED}, {FPS} fps, {f_dump_end} frames "
+    f"DIG, SWING AND DUMP INTO THE TRUCK - TEST 4 (dump part 3: every check at every frame) - seed {SEED}, {FPS} fps, {f_dump_end} frames "
     f"({sec(f_dump_end):.2f} s)",
     f"Rig fix in memory: Copy Rotation on Bucket Main, mix {old_mix} -> {cr.mix_mode} (file not saved)",
     f"World points: sphere at rest ({start.x:.2f}, {start.y:.2f}, {start.z:.2f}), "
@@ -1072,7 +1157,8 @@ report = [
     f"dump,{f_end + 1},{f_dump_end},{sec(f_end):.2f},{sec(f_dump_end):.2f}",
     "",
     "Checks at every frame",
-] + every_frame + ["", "Checks at the key frames"] + results + ["", "Checks against the truck"] + truck_results + [
+] + every_frame + ["", "Compared with a real machine of about the same size (information, not a check)"] + real_lines + [
+    "", "Checks at the key frames"] + results + ["", "Checks against the truck"] + truck_results + [
     "RESULT: " + ("all checks passed" if all_ok else "a check failed - send me this report")]
 
 text = bpy.data.texts.get("dig_swing_dump_report") or bpy.data.texts.new("dig_swing_dump_report")
