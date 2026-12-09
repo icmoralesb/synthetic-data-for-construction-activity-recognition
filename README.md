@@ -2,11 +2,13 @@
 
 **Can synthetic video teach a model to recognise what an excavator is doing on a real construction site?**
 
-> **Status (16 Nov 2026):** Phase 1 complete (tag `v0.1-phase1`): excavator
+> **Status (4 Dec 2026):** Phase 1 complete (tag `v0.1-phase1`): excavator
 > detector, ByteTrack tracking and a rule-based active/idle demo. Phase 3 in
 > progress: the Blender generator has produced its first physics-checked,
-> automatically labelled clip (tag `v0.2-first-clip`, below). No model has
-> been trained on synthetic video yet.
+> automatically labelled clip (tag `v0.2-first-clip`, below), and now a loading
+> cycle up to the dump (dig, swing to a truck and dump into it), checked at every
+> frame (test 4, [EXPERIMENTS.md](EXPERIMENTS.md)). No model has been trained on
+> synthetic video yet.
 
 ![First synthetic clip: an excavator digs into a pit and swings 90 degrees; the label DIG or SWING is written by the generator](docs/media/dig_swing_test3.gif)
 
@@ -109,7 +111,7 @@ training budget. Every model is scored on the same held-out real test set.
 |---|---|---|
 | Phase 0 | Pretrained COCO model, public sample image | Done |
 | Phase 1 | Excavators dataset (Roboflow Universe, version 3, CC BY 4.0), three classes: excavator, dump truck, wheel loader. Two public test videos (Pexels, Pixabay) for tracking and the active/idle rule | Done |
-| Phase 3 | About 2,000 synthetic excavator clips (2 to 4 s), generated in Blender | First clip done (dig and swing, 14.4 s); full set planned |
+| Phase 3 | About 2,000 synthetic excavator clips (2 to 4 s), generated in Blender | First clip done (dig and swing, 14.4 s); dig, swing and dump into a truck checked at every frame (16.6 s, test 4); full set planned |
 | Phase 4 | About 800 real clips (2 to 4 s) cut from at least 45 minutes of public video from 20 or more sources; activity start and end times labelled by hand; split by source video into about 400 test, 300 training-pool and 100 validation clips | Planned |
 
 All data is public or synthetic. Real footage is used only when its licence
@@ -177,9 +179,14 @@ lift the arm could not reach (the bucket pin missed its target by 42 cm).
 Test 2 turned the bucket 37° past the point where it touches the stick, and
 buried it 1 m under a flat ground.
 
-**Not done yet:** bounding-box and mask export, randomisation, the dump,
-travel and idle activities, the real test set (Phase 4) and any training on
-synthetic clips.
+**Since then:** test 4 (1 Dec 2026) added the swing to a truck and the dump
+into it, with mesh contacts and every other check at every frame; see
+[EXPERIMENTS.md](EXPERIMENTS.md).
+
+**Not done yet:** speed checks (test 4 suggests some motions are faster than
+a real machine can move), bounding-box and mask export, randomisation, the
+return swing, travel and idle activities, the real test set (Phase 4) and any
+training on synthetic clips.
 
 **Model credit:** ["Excavator"](https://sketchfab.com/3d-models/excavator-f2a569f2a2f64a079cc353fa4d4a74f1)
 by kurtismedia, licensed under
@@ -233,6 +240,8 @@ packages with `pip install -r requirements.txt`.
    `PREVIEW = True` it renders one test picture per key frame; with `False`,
    every second frame.
 4. Close Blender with *Don't Save*: the scripts change the file only in memory.
+   For test 4 (dig, swing and dump), run `scripts/blender/dig_swing_dump.py`
+   the same way; it writes `data/renders/dig_swing_dump_report.txt`.
 5. Outside Blender, label the pictures and make the GIF:
    `python3 scripts/blender/make_gif_labels.py data/renders/gif_test3 data/renders/gif_labelled`,
    then the two `ffmpeg` commands written at the top of that script.
@@ -243,16 +252,15 @@ packages with `pip install -r requirements.txt`.
 
 - [x] **Phase 0** (1 Oct 2026) — repository and pretrained-pipeline sanity check
 - [x] **Phase 1** (October 2026, tag `v0.1-phase1`) — excavator detector, tracking, active/idle demo
-- [ ] **Phase 2** (8–28 Oct 2026) — literature review and novelty check
-- [ ] **Phase 3** (started 22 Oct 2026; first clip 7 Nov 2026, tag `v0.2-first-clip`) — synthetic pipeline in Blender (about 2,000 clips)
-- [ ] **Phase 4** (1–8 Nov 2026) — real data: about 800 clips from long public videos
-- [ ] **Phase 5** (9–19 Nov 2026) — experiments: synthetic only, real-data replacement and savings curves, zero-shot comparison
-- [ ] **Phase 6** (20 Nov – 10 Dec 2026) — paper writing (6–8 pages, LaTeX)
-- [ ] **★ Repository citable** (3 Dec 2026) — release v1.0: generator, dataset sample, results
-- [ ] **★ arXiv preprint submitted** (13 Dec 2026, buffer to 10 Jan 2027)
+- [ ] **Phase 2** (8 Oct 2026 – 12 Jan 2027) — literature review and novelty check
+- [ ] **Phase 3** (22 Oct – 15 Dec 2026; first clip 7 Nov, tag `v0.2-first-clip`; dump 1 Dec) — synthetic pipeline in Blender (about 2,000 clips, tag `v0.3-generator`)
+- [ ] **Phase 4** (16–27 Dec 2026) — real data: about 800 clips from long public videos
+- [ ] **Phase 5** (28 Dec 2026 – 15 Jan 2027) — experiments: synthetic only, real-data replacement and savings curves, zero-shot comparison
+- [ ] **Phase 6** (15 Jan – 18 Feb 2027) — paper writing (6–8 pages, LaTeX)
+- [ ] **★ Repository citable** (31 Jan 2027) — release v1.0: generator, dataset sample, results
+- [ ] **★ arXiv preprint submitted** (21 Feb 2027, latest 28 Feb 2027)
 
-Phase 3 is taking longer than planned, so the dates of Phases 4 to 6 and of the
-two milestones are being re-planned.
+The dates were re-planned on 20 Nov 2026, because Phase 3 took longer than first planned.
 
 ---
 
