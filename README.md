@@ -2,13 +2,13 @@
 
 **Can synthetic video teach a model to recognise what an excavator is doing on a real construction site?**
 
-> **Status (4 Dec 2026):** Phase 1 complete (tag `v0.1-phase1`): excavator
+> **Status (30 Dec 2026):** Phase 1 complete (tag `v0.1-phase1`): excavator
 > detector, ByteTrack tracking and a rule-based active/idle demo. Phase 3 in
 > progress: the Blender generator has produced its first physics-checked,
-> automatically labelled clip (tag `v0.2-first-clip`, below), and now a loading
+> automatically labelled clip (tag `v0.2-first-clip`, below), and a loading
 > cycle up to the dump (dig, swing to a truck and dump into it), checked at every
-> frame (test 4, [EXPERIMENTS.md](EXPERIMENTS.md)). No model has been trained on
-> synthetic video yet.
+> frame (test 4, [EXPERIMENTS.md](EXPERIMENTS.md)). Next: speed checks, then the
+> return swing, travel and idle. No model has been trained on synthetic video yet.
 
 ![First synthetic clip: an excavator digs into a pit and swings 90 degrees; the label DIG or SWING is written by the generator](docs/media/dig_swing_test3.gif)
 
@@ -252,15 +252,16 @@ packages with `pip install -r requirements.txt`.
 
 - [x] **Phase 0** (1 Oct 2026) — repository and pretrained-pipeline sanity check
 - [x] **Phase 1** (October 2026, tag `v0.1-phase1`) — excavator detector, tracking, active/idle demo
-- [ ] **Phase 2** (8 Oct 2026 – 12 Jan 2027) — literature review and novelty check
-- [ ] **Phase 3** (22 Oct – 15 Dec 2026; first clip 7 Nov, tag `v0.2-first-clip`; dump 1 Dec) — synthetic pipeline in Blender (about 2,000 clips, tag `v0.3-generator`)
-- [ ] **Phase 4** (16–27 Dec 2026) — real data: about 800 clips from long public videos
-- [ ] **Phase 5** (28 Dec 2026 – 15 Jan 2027) — experiments: synthetic only, real-data replacement and savings curves, zero-shot comparison
-- [ ] **Phase 6** (15 Jan – 18 Feb 2027) — paper writing (6–8 pages, LaTeX)
-- [ ] **★ Repository citable** (31 Jan 2027) — release v1.0: generator, dataset sample, results
-- [ ] **★ arXiv preprint submitted** (21 Feb 2027, latest 28 Feb 2027)
+- [ ] **Phase 2** (8 Oct 2026 – 3 Mar 2027) — literature review and novelty check
+- [ ] **Phase 3** (22 Oct 2026 – 21 Jan 2027; first clip 7 Nov, tag `v0.2-first-clip`; dump 1 Dec) — synthetic pipeline in Blender (about 2,000 clips, tag `v0.3-generator`)
+- [ ] **Phase 4** (29 Jan – 8 Feb 2027) — real data: about 800 clips from long public videos
+- [ ] **Phase 5** (8 Feb – 2 Mar 2027) — experiments: synthetic only, real-data replacement and savings curves, zero-shot comparison
+- [ ] **Phase 6** (3 Mar – 11 Apr 2027) — paper writing (6–8 pages, LaTeX)
+- [ ] **★ Repository citable** (21 Mar 2027) — release v1.0: generator, dataset sample, results
+- [ ] **★ arXiv preprint submitted** (11 Apr 2027, latest 18 Apr 2027)
 
-The dates were re-planned on 20 Nov 2026, because Phase 3 took longer than first planned.
+The dates were re-planned on 20 Nov 2026 and again on 30 Dec 2026, because Phase 3 took longer than
+first planned and other commitments filled December. The preprint keeps its full scope.
 
 ---
 
