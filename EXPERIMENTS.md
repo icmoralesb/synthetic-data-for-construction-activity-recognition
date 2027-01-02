@@ -1,3 +1,73 @@
+## 02-jan-27 - Timing that follows the oil (test 7)
+
+**Question**
+Can the dig and the opening of the bucket be timed so that the pumps work near their full flow (like an operator with the levers pushed all the way), with smooth starts and stops, while every frame stays inside the limits of test 6? How much shorter does the clip become?
+
+**Expected**
+- Every check of test 6 still passes, with the same cylinder length ranges (same paths).
+- The dig phases and the opening use a larger share of the pumps' flow than in test 6, and the clip is shorter than 36 s.
+
+**Setup**
+- Script: `scripts/blender/dig_swing_dump.py` (test 7). The test 6 version is kept as `scripts/blender/archive/dig_swing_dump_test6.py`. Model, Blender version and device: as test 3. Limits and the second check (Hitachi ZX330-3): as test 6.
+- Effort time: each dig path (a straight line between the phase ends) and the path of the opening are measured at 200 evenly spaced points. For each step, oil = rod movement × area of the side being filled, added over the three cylinders; the effort time of the step = oil ÷ 558 L/min. Their sum is the least time that any timing can need.
+- Pace: the effort time runs at one steady rate through the phase, after a half-cosine ramp of 0.4 s at the start and before one at the end (RAMP_S, our choice). Shortest phase = effort time + 0.4 s, plus 5 %. This is a simple form of the time-optimal time scaling of a fixed path (Lynch and Park, Modern Robotics, section 9.4), with speed limits only.
+- After planning, the opening is checked frame by frame (its boom lift is smoothed over frames); it would get more frames if one frame needed too much oil. Not needed in this run.
+- The swing keeps the slow-in, slow-out ease and the test 6 rule: a real swing is limited mostly by the swing motor's torque (how fast it can speed up the heavy, loaded upper structure), which we do not model yet.
+
+**Settings**
+- Seed 1, 25 frames per second; the same draws, paths, truck and dump as tests 4 to 6.
+
+**Results** (from `data/renders/dig_swing_dump_report_test7.txt`, 2 Jan 2027: "RESULT: all checks passed")
+
+| Check (every frame) | Test 7 | Test 6 | Allowed |
+|---|---|---|---|
+| Oil for all moving rods together | 511 L/min (frame 67, reach) | 523 L/min | 558 L/min |
+| Boom rod, out / in | 0.21 / 0.13 m/s | 0.20 / 0.14 m/s | 0.26 / 0.52 m/s |
+| Stick rod, out / in | 0.14 / 0.53 m/s | 0.15 / 0.24 m/s | 0.41 / 0.76 m/s |
+| Bucket rod, out / in | 0.20 / 0.46 m/s | 0.21 / 0.34 m/s | 0.46 / 0.88 m/s |
+| Quicker than the Hitachi ZX330-3 | no phase; closest: the opening, 3.12 s against 1.35 s | no phase | not quicker |
+| Largest move of a bucket or stick vertex in one frame | 12.7 cm (frame 118) | 9.0 cm | under the smallest truck clearance (59 cm) |
+| Largest change of curl in one frame | 2.10 degrees (frame 641) | 1.29 degrees | under the 5-degree curl margin |
+| Every other check of test 4 | passed; the same cylinder length ranges | passed | as test 4 |
+
+| Phase | Test 6: used | Test 7: needed | Test 7: used | Average share of the pumps' flow (test 6, then test 7) |
+|---|---|---|---|---|
+| Reach | 8.56 s | 5.30 s | 5.48 s | 54 %, then 85 % |
+| Lower | 2.76 s | 1.63 s | 2.48 s | 42 %, then 47 % |
+| Fill | 3.88 s | 1.90 s | 3.52 s | 36 %, then 40 % |
+| Curl | 2.32 s | 1.77 s | 1.96 s | 56 %, then 66 % |
+| Lift | 5.48 s | 3.45 s | 4.20 s | 53 %, then 69 % |
+| Swing (test 6 rule) | 7.08 s | 5.69 s | 7.08 s | 31 %, then 31 % |
+| Dump: open | 5.40 s | 2.45 s | 3.12 s | 36 %, then 62 % |
+| Dump: hold | 0.52 s | - | 0.52 s | - |
+| Whole clip | 36.04 s | - | 28.40 s | - |
+
+- Labels: dig = frames 1-442 (0.00-17.68 s); swing = frames 443-619 (17.68-24.76 s); dump = frames 620-710 (24.76-28.40 s). Soil falls from frame 639 to frame 709 (2.84 s).
+- The least times (oil ÷ pump flow) are the same as in test 6 (for example, reach 4.65 s), because the paths did not change.
+
+**Observations**
+- Iván ran test 7 in Blender on 2 Jan 2027. No notes on the motion in the viewport yet.
+
+**Interpretation**
+- Answer: yes. The dig and the opening now follow the oil, every frame is still inside the limits, and the clip is 21 % shorter: 28.40 s against 36.04 s (dig 17.64 s against 23.00 s; dump 3.64 s against 5.92 s).
+- In the reach, whose shortest time is far above its drawn range, the pumps now give 85 % of their flow on average (54 % in test 6). In the other phases the drawn durations are longer than the shortest, so the "operator" is slower there by design, and the share is lower (40-69 %).
+- Following the oil, the fastest stick rod speed rose from 0.24 to 0.53 m/s (in the reach): the stick moves fast where the boom needs little oil, as the shared-oil rule allows.
+- The range rule moves a whole range up, also when the drawn time was already possible (lower: drawn 1.84 s, shortest 1.63 s, used 2.48 s). It keeps the variety of durations, but it adds time.
+- The slowest part left is the swing (7.08 s, 31 % of the flow): the boom rises in the first half of the swing under the slow-in, slow-out ease. It needs the swing motor's speed-up limit, planned with the return swing.
+- For the same paths, no timing can be quicker than about 16 s; our clip takes 28.4 s. The difference comes from the swing, the ramps and the margin, and the random ranges.
+
+**Limitations**
+- RAMP_S (0.4 s) is our choice, without a source; how fast a real cylinder reaches its full speed is not measured.
+- Speed limits only: no force, power or acceleration limits (except our ramps), no regeneration, no swing motor oil and no digging forces (as test 6).
+- The swing is not yet timed by its real limit (the swing motor's torque).
+- One seed.
+
+**Next steps**
+- The return swing, with a limit for how fast the swing can speed up and slow down (the swing motor's torque against the upper structure), then the same limit for the loaded swing.
+- Travel and idle.
+- Render a new GIF with the truck in view, and look at the motion in the viewport.
+
+
 ## 02-jan-27 - Speed checks: every rod, shared oil and a real machine's cycle times (test 6)
 
 **Question**

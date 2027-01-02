@@ -1,4 +1,4 @@
-# dig_swing_dump.py - Dig, swing to a truck while the boom rises, and dump into the truck (test 6, speed checks part 3, 30 Dec 2026)
+# dig_swing_dump.py - Dig, swing to a truck while the boom rises, and dump into the truck (test 7, timing that follows the oil, 2 Jan 2027)
 # Model: "Excavator" by kurtismedia (Sketchfab), CC BY 4.0. Blender 4.2.
 # Safety: no internet, nothing saved in the .blend file. It changes only the open file in memory (keyframes,
 # one constraint setting, a ground with a pit, a truck made of boxes, and three soil stand-ins: the load in the
@@ -6,7 +6,26 @@
 # project's data/ folder, which Git ignores), so that Claude can read the report directly.
 # Close Blender with "Don't Save". dig_swing.py (test 3, tag v0.2-first-clip) stays unchanged as our record,
 # and dump parts 1 and 2 of this script are in Git (commits f09adcb and 6f785e1); test 4 is commit ee7a1ee;
-# test 5 (speed checks, part 2) is kept as scripts/blender/archive/dig_swing_dump_test5.py.
+# test 5 (speed checks, part 2) is kept as scripts/blender/archive/dig_swing_dump_test5.py, and test 6 (speed
+# checks, part 3) as scripts/blender/archive/dig_swing_dump_test6.py.
+#
+# Changes in test 7 (timing that follows the oil, 2 Jan 2027):
+# - Test 6 kept every limit, but our slow-in, slow-out ease is fastest only in the middle of a move, so the pumps
+#   gave their full flow for a moment only (31-56 % on average) and the clip grew from 16.6 s to 36.0 s.
+# - Now the five dig phases and the opening of the bucket follow the oil. Along each path the script measures the
+#   oil that every small step needs, and gives each step at least the time the pumps need to deliver it (its
+#   "effort time"). An operator with the levers fully pushed moves like this: as fast as the pumps allow, at every
+#   point of the path. In robotics this is the time-optimal time scaling of a fixed path (Lynch and Park, Modern
+#   Robotics, 2017, section 9.4); we use only its speed limits.
+# - Smooth starts and stops: the pace rises from zero over RAMP_S seconds and falls back to zero over RAMP_S at the
+#   end, along a half cosine, so the acceleration has no jumps. RAMP_S is our choice (no source yet).
+# - The shortest duration of a phase is now its effort time plus one RAMP_S (plus SPEED_MARGIN). The ranges move up
+#   as in test 6. A drawn duration longer than the shortest means a slower operator: the same path, with a steady
+#   share of the pumps' flow below 100 %.
+# - The swing keeps the slow-in, slow-out ease and the test 6 rule. A real swing is limited mostly by how fast the
+#   swing motor can speed up the heavy, loaded upper structure (its torque), which we do not model yet; short ramps
+#   would make the swing far too sudden. We plan to model this with the return swing.
+# - The checks at every frame are the same as in test 6. The report goes to dig_swing_dump_report_test7.txt.
 #
 # Changes in test 6 (speed checks, part 3 of 3, 30 Dec 2026):
 # - A rod going in now has a limit too: pump flow / ring area (the piston area minus the rod's area; LibreTexts,
@@ -194,8 +213,10 @@ REAL_ROD = {"boom cylinder": 0.105, "stick cylinder": 0.115, "bucket cylinder": 
 REAL_TIME = {"boom cylinder": {"out": 3.3 - 0.3, "in": 2.2 - 0.3},     # seconds for a full stroke
              "stick cylinder": {"out": 3.5 - 0.3, "in": 3.7 - 0.3},
              "bucket cylinder": {"out": 3.6 - 0.3, "in": 2.4 - 0.3}}
-SPEED_STEPS = 100               # test 6: each phase's path is measured at this many steps, before the keyframes
+SPEED_STEPS = 200               # each phase's path is measured at this many steps, before the keyframes (test 6: 100)
 SPEED_MARGIN = 0.05             # each phase gets 5 % more time than the limits need (frame steps; our choice)
+RAMP_S = 0.4                    # test 7: seconds to speed up at the start of a dig or dump phase, and to slow down
+                                # at its end (our choice)
 # Our safety margins for the hydraulic cylinders (our choice, not from a standard):
 ROD_OVERLAP = 0.15              # at full extension, keep at least 0.15 m of the rod inside the barrel
 ROD_BOTTOM = 0.05               # at full retraction, keep the rod end 0.05 m from the barrel bottom
@@ -204,7 +225,7 @@ ROD_BOTTOM = 0.05               # at full retraction, keep the rod end 0.05 m fr
 if not bpy.data.filepath:
     raise RuntimeError("Open assets/excavator/excavator_1.blend first, then run this script.")
 PROJECT = os.path.abspath(os.path.join(os.path.dirname(bpy.data.filepath), "..", ".."))
-REPORT_FILE = os.path.join(PROJECT, "data", "renders", "dig_swing_dump_report_test6.txt")
+REPORT_FILE = os.path.join(PROJECT, "data", "renders", "dig_swing_dump_report_test7.txt")
 
 # ---------- 2. The rig (names read from the .blend file) ----------
 arm = bpy.data.objects["Armature"]
@@ -738,33 +759,92 @@ def lengths_at(target, curl):                        # the three cylinder length
     return dict(measure()["cyl"])
 
 
-# The five dig phases: eased straight-line steps between the phase ends (the same path as dig_at, further down).
+# Test 7: timing that follows the oil.
+def effort_needs(lengths):
+    """lengths: the three cylinder lengths at equally spaced points along one phase's path, from its start to its
+    end. tau[k] = the effort time from the start to point k: the seconds the pumps need to deliver the oil of all
+    the steps so far, giving all their flow. No timing can be quicker than tau[-1]."""
+    tau = [0.0]
+    travel = {name: {"out": 0.0, "in": 0.0} for name in CYLINDERS}
+    for k in range(len(lengths) - 1):
+        oil = 0.0                                    # cubic metres of oil for this step
+        for name in CYLINDERS:
+            d = lengths[k + 1][name] - lengths[k][name]   # how far the rod moves in this step: + out, - in
+            side = "out" if d > 0 else "in"
+            travel[name][side] += abs(d)
+            oil += abs(d) * AREA[name][side]
+        tau.append(tau[-1] + oil / Q_REAL)
+    t_real, who = 0.0, ""
+    for name in CYLINDERS:                           # the real machine, as in phase_needs
+        full = stroke[name][1] - stroke[name][0]
+        t = sum(travel[name][side] / full * REAL_TIME[name][side] for side in ("out", "in"))
+        if t > t_real:
+            t_real, who = t, name
+    t_effort = tau[-1]
+    return {"tau": tau, "t_min": max(t_effort + min(t_effort, RAMP_S), t_real) * (1 + SPEED_MARGIN),
+            "t_effort": t_effort, "t_real": t_real, "who": who, "extra": 0.0}
+
+
+def pace(tau, n):
+    """How far along its path (0 = start, 1 = end) a phase of n frames is at each of its frames 0 to n. The effort
+    time runs at one steady rate, after a half-cosine ramp of RAMP_S at the start and before one at the end. So
+    every step gets at least the time the pumps need for it, when n is at least the phase's t_min."""
+    T, total = n / FPS, tau[-1]
+    if total <= 0.0 or n < 2:
+        return [j / n for j in range(n + 1)]
+    ramp = min(RAMP_S, T / 2)
+
+    def done(t):                                     # effort seconds done by time t, at a top rate of 1
+        if t <= ramp:
+            return t / 2 - ramp / (2 * math.pi) * math.sin(math.pi * t / ramp)
+        if t >= T - ramp:
+            return (T - ramp) - done(T - t)
+        return ramp / 2 + (t - ramp)
+
+    rate = total / (T - ramp)                        # the steady share of the pumps' flow (1 = all of it)
+    steps, k, out = len(tau) - 1, 0, []
+    for j in range(n + 1):
+        goal = min(total, rate * done(j / FPS))
+        while k < steps - 1 and tau[k + 1] < goal:
+            k += 1
+        span = tau[k + 1] - tau[k]
+        part = min(1.0, max(0.0, (goal - tau[k]) / span)) if span > 0 else 0.0
+        out.append((k + part) / steps)
+    out[0], out[-1] = 0.0, 1.0
+    return out
+
+
+# The five dig phases: straight-line steps between the phase ends (the same path as dig_at, further down).
+# Test 7: the points are evenly spaced along the line (no ease), and pace() gives the point at every frame.
 START = (0.0, 0.0, 0.0)
-need = {}                                            # phase -> what it needs (every phase is added)
+need, SIGMA = {}, {}                                  # phase -> what it needs; phase -> point of its path at every frame
 n_dig = {"reach": n_reach, "lower": n_lower, "fill": n_fill, "curl": n_curl, "lift": n_lift}
 for phase, p, q, range_s in (("reach", START, REACH, REACH_S), ("lower", REACH, LOWER, LOWER_S),
                              ("fill", LOWER, FILL, FILL_S), ("curl", FILL, CURL, CURL_S),
                              ("lift", CURL, LIFT, LIFT_S)):
     lengths = []
     for k in range(SPEED_STEPS + 1):
-        e = ease(k / SPEED_STEPS)
-        d = [p[i] + (q[i] - p[i]) * e for i in range(3)]
+        s = k / SPEED_STEPS
+        d = [p[i] + (q[i] - p[i]) * s for i in range(3)]
         lengths.append(lengths_at(place(d[0], d[1]), d[2]))
-    need[phase] = phase_needs(lengths)
+    need[phase] = effort_needs(lengths)
     n_dig[phase] = at_least(n_dig[phase], range_s, need[phase]["t_min"])
+    SIGMA[phase] = pace(need[phase]["tau"], n_dig[phase])
 set_sphere(start, 0)
 n_reach, n_lower, n_fill, n_curl, n_lift = (n_dig[k] for k in ("reach", "lower", "fill", "curl", "lift"))
 
 
 # 7b. Plan the dump, for a swing that ends with the bucket pin r_pin metres from the swing axis.
-# At every frame of the opening: the curl (eased from level to fully open), the pin pulled in by the stick
-# (eased), and the boom lift that keeps the bucket's lowest point at LOW_TARGET (Newton steps, then smoothed).
-# Returns one entry per dump frame, and where the falling soil lands (the teeth tip, the lowest edge of the opening).
-def plan_dump(r_pin, c_end):
+# At every point of the opening (test 7: sigmas[k] = how far along its path, from 0 to 1): the curl (from level to
+# fully open) and the pin pulled in by the stick, along a straight line, and the boom lift that keeps the bucket's
+# lowest point at LOW_TARGET (Newton steps, then smoothed).
+# Returns one entry per point (then the held frames), and where the falling soil lands (the teeth tip, the lowest
+# edge of the opening).
+def plan_dump(r_pin, c_end, sigmas):
     reach_end = r_pin - r0
     steps, need, lift = [], [], 0.0
-    for k in range(1, n_open + 1):
-        e = ease(k / n_open)
+    for k in range(1, len(sigmas)):
+        e = sigmas[k]
         curl = c_end + (C_DUMP - c_end) * e
         reach = reach_end - DUMP_PULL * e
         for _ in range(3):
@@ -781,12 +861,12 @@ def plan_dump(r_pin, c_end):
         run = max(run, n)
         held.append(run)
     lifts = []
-    for k in range(n_open):
+    for k in range(len(steps)):
         window = held[max(0, k - 2): k + 3]
         lifts.append(max(held[k], sum(window) / len(window)))
     path = "softened"
     plan = []
-    for k in range(n_open):
+    for k in range(len(steps)):
         reach, curl = steps[k]
         pos = place(reach, DUMP_HEIGHT + lifts[k], SWING_DEG)
         set_sphere(pos, curl)
@@ -810,25 +890,22 @@ def plan_dump(r_pin, c_end):
 # Where should the swing end? Move the pin across until the falling soil is centred across the body.
 # First guess: a little outside the body's middle (the teeth swing towards the machine before they pour).
 # Moving the pin outwards moves the falling soil outwards by about the same distance, so two corrections are enough.
-# Test 6: then measure the opening's speeds (the swing's end pose, then every frame of the opening). If the
-# opening needs more time, it gets more frames and is planned again. The plan changes a little with its number of
-# frames, so we measure again (at most four times).
-for attempt in range(4):
-    r_pin = TRUCK_REACH + 0.6
-    for _ in range(2):
-        end_target = place(r_pin - r0, DUMP_HEIGHT, SWING_DEG)
-        trial = plan_dump(r_pin, level_curl_at(end_target, LIFT[2]))
-        r_pin -= (trial["s_min"] + trial["s_max"]) / 2
+# Test 7: the trial plans use SPEED_STEPS evenly spaced points of the opening's path. Then the path is measured at
+# those points; its effort time gives the shortest opening, and pace() gives the point of the path at every frame.
+UNIFORM = [k / SPEED_STEPS for k in range(SPEED_STEPS + 1)]
+r_pin = TRUCK_REACH + 0.6
+for _ in range(2):
     end_target = place(r_pin - r0, DUMP_HEIGHT, SWING_DEG)
-    c_guess = level_curl_at(end_target, LIFT[2])
-    trial = plan_dump(r_pin, c_guess)
-    lengths = [lengths_at(end_target, c_guess)] + [lengths_at(s["pos"], s["curl"]) for s in trial["plan"][:n_open]]
-    set_sphere(start, 0)
-    need["dump: open"] = phase_needs(lengths)
-    n_new = at_least(drawn["dump: open"], OPEN_S, need["dump: open"]["t_min"])
-    if n_new <= n_open or attempt == 3:
-        break
-    n_open = n_new
+    trial = plan_dump(r_pin, level_curl_at(end_target, LIFT[2]), UNIFORM)
+    r_pin -= (trial["s_min"] + trial["s_max"]) / 2
+end_target = place(r_pin - r0, DUMP_HEIGHT, SWING_DEG)
+c_guess = level_curl_at(end_target, LIFT[2])
+trial = plan_dump(r_pin, c_guess, UNIFORM)
+lengths = [lengths_at(end_target, c_guess)] + [lengths_at(s["pos"], s["curl"]) for s in trial["plan"][:SPEED_STEPS]]
+set_sphere(start, 0)
+need["dump: open"] = effort_needs(lengths)
+n_open = at_least(n_open, OPEN_S, need["dump: open"]["t_min"])
+SIGMA["dump: open"] = pace(need["dump: open"]["tau"], n_open)
 DUMP_REACH = r_pin - r0                                       # reach change from START, like LIFT[0]
 
 
@@ -894,22 +971,42 @@ for frame in range(f_lift + 1, f_end + 1):
 set_sphere(start, 0)
 
 # The final dump plan, starting from the curl the swing really ends with (so there is no jump at frame f_end + 1).
-dump = plan_dump(r_pin, level_curl[f_end])
+dump = plan_dump(r_pin, level_curl[f_end], SIGMA["dump: open"])
+# Test 7: check the planned opening frame by frame (its boom lift is smoothed over frames, so it can differ a little
+# from the path that was measured). If a frame would need more oil than the pumps give, the opening gets more
+# frames and is planned again (at most three times).
+for attempt in range(3):
+    prev_len, top = lengths_at(place(DUMP_REACH, DUMP_HEIGHT, SWING_DEG), level_curl[f_end]), 0.0
+    for s in dump["plan"][:n_open]:
+        now_len = lengths_at(s["pos"], s["curl"])
+        oil = sum(abs(now_len[c] - prev_len[c]) * FPS * AREA[c]["out" if now_len[c] > prev_len[c] else "in"]
+                  for c in CYLINDERS)
+        top, prev_len = max(top, oil), now_len
+    set_sphere(start, 0)
+    if top <= Q_REAL:
+        break
+    n_open = math.ceil(n_open * top / Q_REAL * 1.03)
+    SIGMA["dump: open"] = pace(need["dump: open"]["tau"], n_open)
+    dump = plan_dump(r_pin, level_curl[f_end], SIGMA["dump: open"])
+f_open = f_end + n_open         # the bucket is fully open (again here, in case the opening got more frames)
+f_dump_end = f_open + n_hold    # last frame of the dump (and of the clip)
 plan = dump["plan"]
 f_pour = f_end + 1 + dump["first"]           # the first frame with soil falling
 pour_frames = list(range(f_pour, f_dump_end + 1))
 
 
-# The dig pose at any frame: eased straight-line steps between the phase ends (START is set in 7a).
-dig_steps = [(1, f_reach, START, REACH), (f_reach, f_lower, REACH, LOWER),
-             (f_lower, f_fill, LOWER, FILL), (f_fill, f_curl, FILL, CURL), (f_curl, f_lift, CURL, LIFT)]
+# The dig pose at any frame: straight-line steps between the phase ends (START is set in 7a). Test 7: how far along
+# the line each frame is comes from pace() (SIGMA), so the move follows the oil.
+dig_steps = [(1, f_reach, START, REACH, "reach"), (f_reach, f_lower, REACH, LOWER, "lower"),
+             (f_lower, f_fill, LOWER, FILL, "fill"), (f_fill, f_curl, FILL, CURL, "curl"),
+             (f_curl, f_lift, CURL, LIFT, "lift")]
 
 
 def dig_at(frame):
-    for a, b, p, q in dig_steps:
+    for a, b, p, q, phase in dig_steps:
         if frame <= b:
-            e = ease((frame - a) / (b - a))
-            return tuple(p[i] + (q[i] - p[i]) * e for i in range(3))
+            s = SIGMA[phase][frame - a]
+            return tuple(p[i] + (q[i] - p[i]) * s for i in range(3))
     return LIFT
 
 
@@ -1364,7 +1461,9 @@ for ph in RANGES:
     else:
         moved_text = f"our range {lo:.1f}-{hi:.1f} s kept"
     extra = f"; cab turning speed {nd['extra']:.2f} s" if nd["extra"] else ""
-    need_lines.append(f"{ph}: needs {nd['t_min']:.2f} s (oil {nd['t_flow']:.2f} s; real machine {nd['t_real']:.2f} s, "
+    how = (f"effort {nd['t_effort']:.2f} s + one {RAMP_S:.1f} s ramp" if "tau" in nd
+           else f"slow in, slow out: oil {nd['t_flow']:.2f} s")
+    need_lines.append(f"{ph}: needs {nd['t_min']:.2f} s ({how}; real machine {nd['t_real']:.2f} s, "
                       f"{nd['who'] or 'no cylinder moves'}{extra}; plus {SPEED_MARGIN * 100:.0f} %); {moved_text}; "
                       f"drawn {sec(drawn[ph]):.2f} s, used {sec(FINAL[ph]):.2f} s")
 
@@ -1377,7 +1476,7 @@ heap_volume = 2 / 3 * math.pi * HEAP_ALONG * heap_across * HEAP_HEIGHT
 lift_used = max(p["lift"] for p in plan)
 
 report = [
-    f"DIG, SWING AND DUMP INTO THE TRUCK - TEST 6 (speed checks, part 3 of 3: rods in and out, shared oil, a real machine's times) - seed {SEED}, {FPS} fps, {f_dump_end} frames "
+    f"DIG, SWING AND DUMP INTO THE TRUCK - TEST 7 (timing that follows the oil: the dig and the opening as fast as the pumps allow, with smooth starts and stops) - seed {SEED}, {FPS} fps, {f_dump_end} frames "
     f"({sec(f_dump_end):.2f} s)",
     f"Rig fix in memory: Copy Rotation on Bucket Main, mix {old_mix} -> {cr.mix_mode} (file not saved)",
     f"World points: sphere at rest ({start.x:.2f}, {start.y:.2f}, {start.z:.2f}), "
@@ -1396,7 +1495,8 @@ report = [
     f"{f_pour} to frame {f_dump_end - 1} ({sec(f_dump_end - f_pour):.2f} s)",
     "",
     "Shortest time each phase needs, measured along its path before the keyframes (oil: Cat 336; real machine: "
-    "Hitachi ZX330-3), and the time used",
+    "Hitachi ZX330-3), and the time used. Test 7: the dig and the opening follow the oil; the swing keeps slow in, "
+    "slow out",
 ] + need_lines + [
     "",
     f"Truck (object 'GIF Truck', in memory): body middle {TRUCK_REACH:.1f} m from the swing axis, body "
