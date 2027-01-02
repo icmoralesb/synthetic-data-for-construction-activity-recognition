@@ -1,11 +1,46 @@
-# dig_swing_dump.py - Dig, swing to a truck while the boom rises, and dump into the truck (test 4, dump part 3, 29 Nov 2026)
+# dig_swing_dump.py - Dig, swing to a truck while the boom rises, and dump into the truck (test 6, speed checks part 3, 30 Dec 2026)
 # Model: "Excavator" by kurtismedia (Sketchfab), CC BY 4.0. Blender 4.2.
 # Safety: no internet, nothing saved in the .blend file. It changes only the open file in memory (keyframes,
 # one constraint setting, a ground with a pit, a truck made of boxes, and three soil stand-ins: the load in the
 # bucket, the falling soil and the heap in the truck). It WRITES one small text file, REPORT_FILE (inside your
 # project's data/ folder, which Git ignores), so that Claude can read the report directly.
 # Close Blender with "Don't Save". dig_swing.py (test 3, tag v0.2-first-clip) stays unchanged as our record,
-# and dump parts 1 and 2 of this script are in Git (commits f09adcb and 6f785e1).
+# and dump parts 1 and 2 of this script are in Git (commits f09adcb and 6f785e1); test 4 is commit ee7a1ee;
+# test 5 (speed checks, part 2) is kept as scripts/blender/archive/dig_swing_dump_test5.py.
+#
+# Changes in test 6 (speed checks, part 3 of 3, 30 Dec 2026):
+# - A rod going in now has a limit too: pump flow / ring area (the piston area minus the rod's area; LibreTexts,
+#   Fluids 2: Basic Hydraulics, Northeast Wisconsin Technical College, sections 18.1 and 18.4). The Cat 336 data
+#   sheet gives no rod diameters, so we use seal kits for the Cat 336D (the earlier 336, with the same bores).
+# - Cylinders that move together share the oil. New check at every frame: the oil that all moving rods need
+#   (rod speed x area of the side being filled, added up) must not be more than the pumps' 558 L/min. One rod
+#   alone is a special case of this rule. Excavator motion planners use the same pump-flow limit (Jud and others,
+#   2021, "HEAP - The autonomous walking excavator", ETH Zurich). Not counted: the swing motor's oil (no data, so
+#   during the swing the check is a little too easy) and regeneration (a real machine speeds up the arm roll-in
+#   with it, so there the check is a little too strict).
+# - Second check, from measurements: the full-lever cylinder cycle times of a Hitachi ZX330-3 (33 t), from its
+#   technical manual (see REAL_TIME). A phase must not be quicker than that machine for the same share of each
+#   cylinder's stroke.
+# - The fix: every phase follows a fixed path, and its duration only stretches time (Lynch and Park, Modern
+#   Robotics, 2017, chapter 9: a trajectory is a path plus a time scaling). A phase that takes twice as long moves
+#   every rod half as fast. So, before any keyframe exists, the script measures each phase's path at SPEED_STEPS
+#   steps and works out the shortest duration that keeps every limit (plus SPEED_MARGIN). If a phase's range starts
+#   below it, the whole range moves up to start there, with the same width and the same random place inside it.
+# - Our slow-in, slow-out easing (ease, below) reaches its top speed only at the middle of a move: 1.57 times the
+#   average speed. So the oil limit is reached for a moment only, and the report shows how much time this costs.
+# - The report goes to dig_swing_dump_report_test6.txt, so the test 5 report stays as it was.
+#
+# Changes in test 5 (speed checks, part 2 of 3, 30 Dec 2026):
+# - New check at every frame: how fast each hydraulic rod moves, and in which direction (out = the cylinder
+#   gets longer, in = it gets shorter). Rod speed = change in cylinder length from one frame to the next x FPS.
+# - The limit for a rod coming out is pump flow / piston area (v = Q / A; LibreTexts, Fluids 2: Basic
+#   Hydraulics, Northeast Wisconsin Technical College, section 18.1). Cat 336 data sheet (Hawthorne Cat): main
+#   pumps 558 L/min (279 x 2); bores: boom 150 mm (two cylinders), stick 170 mm, bucket 160 mm (TB linkage).
+#   All 558 L/min into one function is the fastest case; cylinders that move together share the flow.
+# - A rod going in is faster with the same flow (only the ring around the rod is filled), but the data sheet
+#   gives no rod diameters. So in part 2 the rod-in speeds are reported for information only; part 3 sets
+#   their limit from published cycle times and slows down the phases that break the limits.
+# - The report goes to dig_swing_dump_report_test5.txt, so the test 4 report stays as it was.
 #
 # Changes from dump part 1 (dump part 2 of 3, 27 Nov 2026):
 # - The dump: at the truck the bucket opens (the bucket cylinder gets shorter), as far as its measured range
@@ -141,6 +176,26 @@ STREAM_THICK = 0.25             # the falling soil: thickness across the body (o
 # A real machine of about the same size, for comparison (Cat 336 technical specifications, Hawthorne Cat data sheet):
 REAL_SWING_RPM = 8.75           # Cat 336 swing speed, revolutions per minute (8.75 rpm = 52.5 deg/s)
 REAL_STROKE = {"boom cylinder": 1.440, "bucket cylinder": 1.356}   # Cat 336 cylinder strokes, metres
+# Speed checks (tests 5 and 6), same data sheet: rod speed = oil flow / area (v = Q / A). A rod coming out is
+# pushed by oil on the full piston; a rod going in, by oil in the ring around the rod (piston area minus rod area).
+REAL_PUMP_FLOW = 558.0          # litres per minute, both main pumps (279 x 2): all moving rods share it
+REAL_BORE = {"boom cylinder": 0.150, "stick cylinder": 0.170, "bucket cylinder": 0.160}   # bore diameters, metres
+REAL_COUNT = {"boom cylinder": 2, "stick cylinder": 1, "bucket cylinder": 1}             # cylinders side by side
+# Rod diameters (test 6). The data sheet gives none, so we use seal kits for the Cat 336D (the earlier 336, with
+# the same bores): boom 105 x 150 mm and bucket 110 x 160 mm (HW Part Store), stick 115 x 170 mm (Reliable
+# Aftermarket Parts, kit for the 325C to 340D stick cylinders).
+REAL_ROD = {"boom cylinder": 0.105, "stick cylinder": 0.115, "bucket cylinder": 0.110}   # rod diameters, metres
+# Second check (test 6): full-lever cycle times of a Hitachi ZX330-3 (33 t), technical manual TT1V7-E-00,
+# operational performance standard: fast idle, empty bucket, oil at 50 deg C, full stroke (with the cushioning),
+# average of three runs. We take each time minus its 0.3 s tolerance (the quickest a good machine may be).
+# Rod out = boom raise, arm roll-in, bucket roll-in; rod in = boom lower, arm roll-out, bucket roll-out.
+# Hitachi starts the boom test with the bucket on the ground, so it covers only part of the boom's stroke:
+# for the boom, this check is too easy to pass.
+REAL_TIME = {"boom cylinder": {"out": 3.3 - 0.3, "in": 2.2 - 0.3},     # seconds for a full stroke
+             "stick cylinder": {"out": 3.5 - 0.3, "in": 3.7 - 0.3},
+             "bucket cylinder": {"out": 3.6 - 0.3, "in": 2.4 - 0.3}}
+SPEED_STEPS = 100               # test 6: each phase's path is measured at this many steps, before the keyframes
+SPEED_MARGIN = 0.05             # each phase gets 5 % more time than the limits need (frame steps; our choice)
 # Our safety margins for the hydraulic cylinders (our choice, not from a standard):
 ROD_OVERLAP = 0.15              # at full extension, keep at least 0.15 m of the rod inside the barrel
 ROD_BOTTOM = 0.05               # at full retraction, keep the rod end 0.05 m from the barrel bottom
@@ -149,7 +204,7 @@ ROD_BOTTOM = 0.05               # at full retraction, keep the rod end 0.05 m fr
 if not bpy.data.filepath:
     raise RuntimeError("Open assets/excavator/excavator_1.blend first, then run this script.")
 PROJECT = os.path.abspath(os.path.join(os.path.dirname(bpy.data.filepath), "..", ".."))
-REPORT_FILE = os.path.join(PROJECT, "data", "renders", "dig_swing_dump_report.txt")
+REPORT_FILE = os.path.join(PROJECT, "data", "renders", "dig_swing_dump_report_test6.txt")
 
 # ---------- 2. The rig (names read from the .blend file) ----------
 arm = bpy.data.objects["Armature"]
@@ -614,7 +669,7 @@ cyl_open = measure()["cyl"]["bucket cylinder"]
 set_sphere(start, 0)
 
 
-# ---------- 7. Random speed: draw a duration for each phase ----------
+# ---------- 7. Random speed: draw a duration for each phase, then check that the machine can move that fast ----------
 def frames_for(range_s):
     return max(1, round(rng.uniform(*range_s) * FPS))
 
@@ -627,15 +682,78 @@ n_lift = frames_for(LIFT_S)
 n_swing = frames_for(SWING_S)
 n_open = frames_for(OPEN_S)     # drawn after the others, so seed 1 keeps the same dig and swing as part 1
 n_hold = frames_for(HOLD_S)
-f_reach = 1 + n_reach
-f_lower = f_reach + n_lower
-f_fill = f_lower + n_fill
-f_curl = f_fill + n_curl
-f_lift = f_curl + n_lift        # last frame of the dig
-f_end = f_lift + n_swing        # last frame of the swing
-f_raise = f_lift + max(1, round(n_swing * RAISE_END))   # the boom has finished rising
-f_open = f_end + n_open         # the bucket is fully open
-f_dump_end = f_open + n_hold    # last frame of the dump (and of the clip)
+drawn = {"reach": n_reach, "lower": n_lower, "fill": n_fill, "curl": n_curl, "lift": n_lift,
+         "swing": n_swing, "dump: open": n_open}          # the drawn durations, kept for the report
+
+# 7a. Speed limits (test 6). Rod speed = oil flow / area of the side being filled, and all moving rods share the
+# pumps' oil. Every phase follows a fixed path; its duration only stretches time (Lynch and Park, Modern Robotics,
+# chapter 9: a trajectory is a path plus a time scaling). So a phase that takes T seconds moves every rod T times
+# slower than the same phase done in 1 second. We measure each path once, as if it took 1 second, and get the
+# shortest duration that keeps every limit.
+Q_REAL = REAL_PUMP_FLOW / 1000.0 / 60.0             # litres per minute -> cubic metres per second
+AREA = {name: {"out": REAL_COUNT[name] * math.pi * REAL_BORE[name] ** 2 / 4,                          # full piston
+               "in": REAL_COUNT[name] * math.pi * (REAL_BORE[name] ** 2 - REAL_ROD[name] ** 2) / 4}   # ring
+        for name in CYLINDERS}                       # square metres, for all cylinders of that name together
+LIMIT = {name: {side: Q_REAL / AREA[name][side] for side in ("out", "in")} for name in CYLINDERS}   # m/s, one rod alone
+
+
+def phase_needs(lengths, extra=0.0):
+    """lengths: the three cylinder lengths at equally spaced moments of one phase, from its start to its end.
+    extra: another shortest duration to respect (in the swing: the cab's turning speed).
+    Returns the shortest duration in seconds that keeps every limit, and the numbers behind it."""
+    steps = len(lengths) - 1
+    flow_top, volume = 0.0, 0.0
+    travel = {name: {"out": 0.0, "in": 0.0} for name in CYLINDERS}
+    for k in range(steps):
+        flow = 0.0                                   # oil all rods need (m3/s), if the phase took 1 second
+        for name in CYLINDERS:
+            d = lengths[k + 1][name] - lengths[k][name]   # how far the rod moves in this step: + out, - in
+            side = "out" if d > 0 else "in"
+            travel[name][side] += abs(d)
+            flow += abs(d) * steps * AREA[name][side]
+        flow_top = max(flow_top, flow)
+        volume += flow / steps                       # oil used in this step (m3)
+    t_real, who = 0.0, ""
+    for name in CYLINDERS:                           # the real machine: share of the stroke x full-stroke time
+        full = stroke[name][1] - stroke[name][0]
+        t = sum(travel[name][side] / full * REAL_TIME[name][side] for side in ("out", "in"))
+        if t > t_real:
+            t_real, who = t, name
+    t_flow = flow_top / Q_REAL                       # with this duration, the top oil need = what the pumps give
+    return {"t_min": max(t_flow, t_real, extra) * (1 + SPEED_MARGIN), "t_flow": t_flow, "t_real": t_real,
+            "who": who, "t_volume": volume / Q_REAL, "extra": extra}
+
+
+def at_least(n, range_s, t_min):
+    """Keep the drawn duration n (frames) if its range starts at t_min or later. If not, move the whole range up
+    so that it starts at t_min: the same width, and the same random place inside it."""
+    shift = t_min - range_s[0]
+    if shift <= 0:
+        return n
+    return max(n + math.ceil(shift * FPS), math.ceil(t_min * FPS))
+
+
+def lengths_at(target, curl):                        # the three cylinder lengths for one pose of the sphere
+    set_sphere(target, curl)
+    return dict(measure()["cyl"])
+
+
+# The five dig phases: eased straight-line steps between the phase ends (the same path as dig_at, further down).
+START = (0.0, 0.0, 0.0)
+need = {}                                            # phase -> what it needs (every phase is added)
+n_dig = {"reach": n_reach, "lower": n_lower, "fill": n_fill, "curl": n_curl, "lift": n_lift}
+for phase, p, q, range_s in (("reach", START, REACH, REACH_S), ("lower", REACH, LOWER, LOWER_S),
+                             ("fill", LOWER, FILL, FILL_S), ("curl", FILL, CURL, CURL_S),
+                             ("lift", CURL, LIFT, LIFT_S)):
+    lengths = []
+    for k in range(SPEED_STEPS + 1):
+        e = ease(k / SPEED_STEPS)
+        d = [p[i] + (q[i] - p[i]) * e for i in range(3)]
+        lengths.append(lengths_at(place(d[0], d[1]), d[2]))
+    need[phase] = phase_needs(lengths)
+    n_dig[phase] = at_least(n_dig[phase], range_s, need[phase]["t_min"])
+set_sphere(start, 0)
+n_reach, n_lower, n_fill, n_curl, n_lift = (n_dig[k] for k in ("reach", "lower", "fill", "curl", "lift"))
 
 
 # 7b. Plan the dump, for a swing that ends with the bucket pin r_pin metres from the swing axis.
@@ -692,23 +810,71 @@ def plan_dump(r_pin, c_end):
 # Where should the swing end? Move the pin across until the falling soil is centred across the body.
 # First guess: a little outside the body's middle (the teeth swing towards the machine before they pour).
 # Moving the pin outwards moves the falling soil outwards by about the same distance, so two corrections are enough.
-r_pin = TRUCK_REACH + 0.6
-for _ in range(2):
+# Test 6: then measure the opening's speeds (the swing's end pose, then every frame of the opening). If the
+# opening needs more time, it gets more frames and is planned again. The plan changes a little with its number of
+# frames, so we measure again (at most four times).
+for attempt in range(4):
+    r_pin = TRUCK_REACH + 0.6
+    for _ in range(2):
+        end_target = place(r_pin - r0, DUMP_HEIGHT, SWING_DEG)
+        trial = plan_dump(r_pin, level_curl_at(end_target, LIFT[2]))
+        r_pin -= (trial["s_min"] + trial["s_max"]) / 2
     end_target = place(r_pin - r0, DUMP_HEIGHT, SWING_DEG)
-    trial = plan_dump(r_pin, level_curl_at(end_target, LIFT[2]))
-    r_pin -= (trial["s_min"] + trial["s_max"]) / 2
+    c_guess = level_curl_at(end_target, LIFT[2])
+    trial = plan_dump(r_pin, c_guess)
+    lengths = [lengths_at(end_target, c_guess)] + [lengths_at(s["pos"], s["curl"]) for s in trial["plan"][:n_open]]
+    set_sphere(start, 0)
+    need["dump: open"] = phase_needs(lengths)
+    n_new = at_least(drawn["dump: open"], OPEN_S, need["dump: open"]["t_min"])
+    if n_new <= n_open or attempt == 3:
+        break
+    n_open = n_new
 DUMP_REACH = r_pin - r0                                       # reach change from START, like LIFT[0]
 
 
 # During the swing: (reach change, height change, swing angle). The swing and the reach change are eased over
 # the whole swing; the boom rises in the first part (RAISE_END), so the bucket is high before it reaches the truck.
-def swing_pose(frame):
-    t = (frame - f_lift) / n_swing                       # 0 at the start of the swing, 1 at the end
+def swing_pose_t(t):                                     # t = 0 at the start of the swing, 1 at the end
     e = ease(t)                                          # slow in, slow out
     up = ease(min(1.0, t / RAISE_END))
     return (LIFT[0] + (DUMP_REACH - LIFT[0]) * e,
             LIFT[1] + (DUMP_HEIGHT - LIFT[1]) * up,
             SWING_DEG * e)
+
+
+def swing_pose(frame):
+    return swing_pose_t((frame - f_lift) / n_swing)
+
+
+# Test 6: the swing's speeds, measured along its path before any keyframe exists (the curl is kept level with
+# the same Newton steps as below). The cab may not turn faster than a Cat 336 (REAL_SWING_RPM).
+lengths, cabs, curl_now = [], [], LIFT[2]
+for k in range(SPEED_STEPS + 1):
+    dr, dh, sw = swing_pose_t(k / SPEED_STEPS)
+    target = place(dr, dh, sw)
+    if k > 0:
+        for _ in range(3):
+            set_sphere(target, curl_now)
+            curl_now -= bucket_angles(measure())[0] / tip_per_curl
+    set_sphere(target, curl_now)
+    m = measure()
+    lengths.append(dict(m["cyl"]))
+    cabs.append(m["cab"])
+set_sphere(start, 0)
+turn_top = max(abs(cabs[k + 1] - cabs[k]) for k in range(SPEED_STEPS)) * SPEED_STEPS   # deg/s if the swing took 1 s
+need["swing"] = phase_needs(lengths, extra=turn_top / (REAL_SWING_RPM * 6.0))
+n_swing = at_least(n_swing, SWING_S, need["swing"]["t_min"])
+
+# Every duration is now final: the last frame of each phase.
+f_reach = 1 + n_reach
+f_lower = f_reach + n_lower
+f_fill = f_lower + n_fill
+f_curl = f_fill + n_curl
+f_lift = f_curl + n_lift        # last frame of the dig
+f_end = f_lift + n_swing        # last frame of the swing
+f_raise = f_lift + max(1, round(n_swing * RAISE_END))   # the boom has finished rising
+f_open = f_end + n_open         # the bucket is fully open
+f_dump_end = f_open + n_hold    # last frame of the dump (and of the clip)
 
 
 def swing_at(frame):
@@ -734,8 +900,7 @@ f_pour = f_end + 1 + dump["first"]           # the first frame with soil falling
 pour_frames = list(range(f_pour, f_dump_end + 1))
 
 
-# The dig pose at any frame: eased straight-line steps between the phase ends.
-START = (0.0, 0.0, 0.0)
+# The dig pose at any frame: eased straight-line steps between the phase ends (START is set in 7a).
 dig_steps = [(1, f_reach, START, REACH), (f_reach, f_lower, REACH, LOWER),
              (f_lower, f_fill, LOWER, FILL), (f_fill, f_curl, FILL, CURL), (f_curl, f_lift, CURL, LIFT)]
 
@@ -852,6 +1017,26 @@ worst = {"gap": (0.0, 1), "curl_min": (0.0, 1), "curl_max": (0.0, 1),
 # Part 3: mesh contacts at every frame, and what can happen between two frames.
 contact_frames = {"bucket-stick": [], "bucket and stick - truck": [], "machine inside truck": [], "load - stick": []}
 cyl_speed = {name: (0.0, 2) for name in CYLINDERS}   # fastest rod movement (m/s) and its frame
+# Speed checks (tests 5 and 6): the fastest rod-out and rod-in speeds, the oil that all rods need together, and,
+# for each phase, how far each rod moved (for the real machine's cycle times). The limits are AREA and LIMIT (7a).
+rod_out = {name: (0.0, 2) for name in CYLINDERS}     # fastest rod-out speed (m/s) and its frame
+rod_in = {name: (0.0, 2) for name in CYLINDERS}      # fastest rod-in speed (m/s) and its frame
+over_rod = {name: {} for name in CYLINDERS}          # phase -> frames over that rod's own limit
+oil_top = (0.0, 2, {})                               # most oil needed at one frame (m3/s), its frame, per cylinder
+over_oil = {}                                        # phase -> frames over the pumps' flow
+oil_volume = {}                                      # phase -> oil used (m3)
+moved = {}                                           # phase -> cylinder -> metres moved out and in
+
+
+def phase_of(frame):
+    """The phase a frame belongs to (the speed at a frame is the move from the frame before it)."""
+    for last, name in ((f_reach, "reach"), (f_lower, "lower"), (f_fill, "fill"), (f_curl, "curl"),
+                       (f_lift, "lift"), (f_end, "swing"), (f_open, "dump: open"), (f_dump_end, "dump: hold")):
+        if frame <= last:
+            return name
+    return "after the clip"
+
+
 prev = None                                          # the previous frame's numbers
 pour_seen = {"s_min": 9.0, "s_max": -9.0, "a_min": 9.0, "a_max": -9.0}   # where the falling soil is (truck directions)
 highest_tip = None               # during the curl: the highest tip line so far
@@ -908,10 +1093,29 @@ for frame in range(1, f_dump_end + 1):
         turn_speed = abs(m["cab"] - prev["cab"]) * FPS        # degrees per second
         if turn_speed > worst["swing_speed"][0]:
             worst["swing_speed"] = (turn_speed, frame)
+        ph = phase_of(frame)
+        oil, parts = 0.0, {}
+        sides = moved.setdefault(ph, {c: {"out": 0.0, "in": 0.0} for c in CYLINDERS})
         for name, length in m["cyl"].items():
             speed = abs(length - prev["cyl"][name]) * FPS        # metres per second
             if speed > cyl_speed[name][0]:
                 cyl_speed[name] = (speed, frame)
+            signed = (length - prev["cyl"][name]) * FPS          # + the rod comes out, - the rod goes in
+            side = "out" if signed > 0 else "in"
+            if signed > rod_out[name][0]:
+                rod_out[name] = (signed, frame)
+            if -signed > rod_in[name][0]:
+                rod_in[name] = (-signed, frame)
+            if speed > LIMIT[name][side]:
+                over_rod[name][ph] = over_rod[name].get(ph, 0) + 1
+            parts[name] = speed * AREA[name][side]               # oil this rod needs, cubic metres per second
+            oil += parts[name]
+            sides[name][side] += speed / FPS                     # metres moved in this frame
+        if oil > oil_top[0]:
+            oil_top = (oil, frame, parts)
+        if oil > Q_REAL:
+            over_oil[ph] = over_oil.get(ph, 0) + 1
+        oil_volume[ph] = oil_volume.get(ph, 0.0) + oil / FPS
     prev = {"pts": pts_now, "curl": curl, "cab": m["cab"], "cyl": dict(m["cyl"])}
     if f_fill <= frame <= f_curl:                # full bucket closing: its tip line may only go up
         tl = bucket_angles(m)[0]
@@ -1028,12 +1232,56 @@ ok = worst["swing_speed"][0] <= real_speed
 all_ok = all_ok and ok
 every_frame.append(f"Swing speed: top {worst['swing_speed'][0]:.1f} deg/s (frame {worst['swing_speed'][1]}); a Cat 336 "
                    f"swings at {real_speed:.1f} deg/s ({REAL_SWING_RPM} rpm, its data sheet)" + (" -> OK" if ok else " -> PROBLEM"))
+LPM = 60000.0                                        # cubic metres per second -> litres per minute
+oil, frame, parts = oil_top                          # speed checks (test 6): the oil all moving rods need
+ok = oil <= Q_REAL * 1.001                           # 0.1 % for rounding
+all_ok = all_ok and ok
+where = ", ".join(f"{ph} {k}" for ph, k in over_oil.items())
+every_frame.append(f"Oil flow: all moving rods together need at most {oil * LPM:.0f} L/min (frame {frame}, "
+                   f"{phase_of(frame)}: " + ", ".join(f"{name.split()[0]} {q * LPM:.0f}" for name, q in parts.items())
+                   + f"); a Cat 336's pumps give {REAL_PUMP_FLOW:.0f} L/min"
+                   + (" -> OK" if ok else f" -> PROBLEM ({oil / Q_REAL:.1f} times; frames over it: {where})"))
+for name in CYLINDERS:                               # each rod alone (the oil check above covers this too)
+    (v_out, f_out), (v_in, f_in) = rod_out[name], rod_in[name]
+    lim = LIMIT[name]
+    ok = v_out <= lim["out"] * 1.001 and v_in <= lim["in"] * 1.001
+    all_ok = all_ok and ok
+    where = ", ".join(f"{ph} {k}" for ph, k in over_rod[name].items())
+    every_frame.append(f"Rod speed, {name}: out {v_out:.2f} m/s (frame {f_out}, {phase_of(f_out)}), in {v_in:.2f} m/s "
+                       f"(frame {f_in}, {phase_of(f_in)}); with all the oil it could reach {lim['out']:.2f} out and "
+                       f"{lim['in']:.2f} in ({REAL_COUNT[name]} x {REAL_BORE[name] * 1000:.0f} mm bore, "
+                       f"{REAL_ROD[name] * 1000:.0f} mm rod)"
+                       + (" -> OK" if ok else f" -> PROBLEM (frames over it: {where})"))
+# Second check (test 6): a real machine's full-lever cycle times, for the share of each stroke that a phase uses.
+used_s = {"reach": n_reach / FPS, "lower": n_lower / FPS, "fill": n_fill / FPS, "curl": n_curl / FPS,
+          "lift": n_lift / FPS, "swing": n_swing / FPS, "dump: open": n_open / FPS, "dump: hold": n_hold / FPS}
+real_need = {}                                       # phase -> (seconds the real machine needs, which cylinder)
+for ph, sides in moved.items():
+    for name, travel in sides.items():
+        full = stroke[name][1] - stroke[name][0]
+        t = sum(travel[side] / full * REAL_TIME[name][side] for side in ("out", "in"))
+        if t > real_need.get(ph, (0.0, ""))[0]:
+            real_need[ph] = (t, name)
+tight = min(((used_s[ph] / t, ph, t, who) for ph, (t, who) in real_need.items() if t > 0), default=None)
+ok = tight is None or tight[0] >= 0.999
+all_ok = all_ok and ok
+every_frame.append("Real machine (Hitachi ZX330-3, 33 t, full lever, empty bucket): no phase is quicker than that "
+                   "machine for the same share of each cylinder's stroke"
+                   + (f"; closest: {tight[1]} {used_s[tight[1]]:.2f} s against {tight[2]:.2f} s ({tight[3]})"
+                      if tight else "") + (" -> OK" if ok else " -> PROBLEM"))
 real_lines = []
 for name in CYLINDERS:
     lo, hi = cyl_seen[name]
     real = (f"; a Cat 336 {name} has a {REAL_STROKE[name]:.2f} m stroke" if name in REAL_STROKE else "")
     real_lines.append(f"{name}: used {hi - lo:.2f} m of a {stroke[name][1] - stroke[name][0]:.2f} m allowed stroke{real}; "
                       f"fastest rod speed {cyl_speed[name][0]:.2f} m/s (frame {cyl_speed[name][1]})")
+# What our slow-in, slow-out timing costs (test 6): the oil a phase uses, divided by the pumps' flow, is the least
+# time that any timing could need (all 558 L/min used all the time).
+for ph in ("reach", "lower", "fill", "curl", "lift", "swing", "dump: open"):
+    if ph in oil_volume:
+        real_lines.append(f"{ph}: takes {used_s[ph]:.2f} s; the oil it uses ({oil_volume[ph] * 1000:.0f} L) needs at "
+                          f"least {oil_volume[ph] / Q_REAL:.2f} s from the pumps; on average it uses "
+                          f"{oil_volume[ph] / Q_REAL / used_s[ph] * 100:.0f} % of the pumps' flow")
 
 # 9b. Key frames: target reached, cab angle, signed curl, tip line, teeth, teeth height, bucket-stick contact, twist.
 checks = [(f_reach, "arm out, bucket open"),
@@ -1103,6 +1351,23 @@ def sec(n):
     return n / FPS
 
 
+# Test 6: the shortest time each phase needs (measured in 7a, before any keyframe), and the time we used.
+RANGES = {"reach": REACH_S, "lower": LOWER_S, "fill": FILL_S, "curl": CURL_S, "lift": LIFT_S,
+          "swing": SWING_S, "dump: open": OPEN_S}
+FINAL = {"reach": n_reach, "lower": n_lower, "fill": n_fill, "curl": n_curl, "lift": n_lift,
+         "swing": n_swing, "dump: open": n_open}
+need_lines = []
+for ph in RANGES:
+    nd, (lo, hi) = need[ph], RANGES[ph]
+    if nd["t_min"] > lo:
+        moved_text = f"our range {lo:.1f}-{hi:.1f} s moved up to {nd['t_min']:.2f}-{nd['t_min'] + hi - lo:.2f} s"
+    else:
+        moved_text = f"our range {lo:.1f}-{hi:.1f} s kept"
+    extra = f"; cab turning speed {nd['extra']:.2f} s" if nd["extra"] else ""
+    need_lines.append(f"{ph}: needs {nd['t_min']:.2f} s (oil {nd['t_flow']:.2f} s; real machine {nd['t_real']:.2f} s, "
+                      f"{nd['who'] or 'no cylinder moves'}{extra}; plus {SPEED_MARGIN * 100:.0f} %); {moved_text}; "
+                      f"drawn {sec(drawn[ph]):.2f} s, used {sec(FINAL[ph]):.2f} s")
+
 ok = load_error_cm < 2
 all_ok = all_ok and ok
 load_line = (f"Load in the bucket (object 'GIF Load', follows the bucket): placed {load_error_cm:.1f} cm from where we "
@@ -1112,7 +1377,7 @@ heap_volume = 2 / 3 * math.pi * HEAP_ALONG * heap_across * HEAP_HEIGHT
 lift_used = max(p["lift"] for p in plan)
 
 report = [
-    f"DIG, SWING AND DUMP INTO THE TRUCK - TEST 4 (dump part 3: every check at every frame) - seed {SEED}, {FPS} fps, {f_dump_end} frames "
+    f"DIG, SWING AND DUMP INTO THE TRUCK - TEST 6 (speed checks, part 3 of 3: rods in and out, shared oil, a real machine's times) - seed {SEED}, {FPS} fps, {f_dump_end} frames "
     f"({sec(f_dump_end):.2f} s)",
     f"Rig fix in memory: Copy Rotation on Bucket Main, mix {old_mix} -> {cr.mix_mode} (file not saved)",
     f"World points: sphere at rest ({start.x:.2f}, {start.y:.2f}, {start.z:.2f}), "
@@ -1129,6 +1394,10 @@ report = [
     f" top {math.pi / 2 * abs(SWING_DEG) / sec(n_swing):.1f} deg/s); the boom finishes rising at frame {f_raise}",
     f"Dump: the bucket opens in {sec(n_open):.2f} s and stays open {sec(n_hold):.2f} s; soil falls from frame "
     f"{f_pour} to frame {f_dump_end - 1} ({sec(f_dump_end - f_pour):.2f} s)",
+    "",
+    "Shortest time each phase needs, measured along its path before the keyframes (oil: Cat 336; real machine: "
+    "Hitachi ZX330-3), and the time used",
+] + need_lines + [
     "",
     f"Truck (object 'GIF Truck', in memory): body middle {TRUCK_REACH:.1f} m from the swing axis, body "
     f"{BODY_LENGTH:.1f} x {BODY_WIDTH:.1f} m, floor {BODY_FLOOR:.2f} m, sides {BODY_TOP:.2f} m, cab {CAB_TOP:.2f} m",

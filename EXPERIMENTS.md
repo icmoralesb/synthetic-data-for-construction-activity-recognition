@@ -1,3 +1,113 @@
+## 02-jan-27 - Speed checks: every rod, shared oil and a real machine's cycle times (test 6)
+
+**Question**
+Can every frame of the dig, swing and dump clip stay inside what a real excavator of the same size can do, if we keep the paths and change only the durations? How much longer does the clip become?
+
+**Expected**
+- No rod moves faster than the pumps allow, coming out or going in.
+- The rods that move together never need more oil than the pumps give (558 L/min).
+- No phase is quicker than a real machine at full lever for the same share of each cylinder's stroke.
+- Every check of test 4 still passes, and the cylinder length ranges stay the same (same paths).
+
+**Setup**
+- Script: `scripts/blender/dig_swing_dump.py` (test 6). The test 5 version is kept as `scripts/blender/archive/dig_swing_dump_test5.py`. Model, Blender version and device: as test 3.
+- Limits: rod coming out = pump flow ÷ piston area; rod going in = pump flow ÷ ring area (piston area minus rod area) (LibreTexts, Fluids 2: Basic Hydraulics, Northeast Wisconsin Technical College, sections 18.1 and 18.4). Cat 336 data sheet: 558 L/min; bores 150 mm (two boom cylinders), 170 mm (stick) and 160 mm (bucket). The data sheet gives no rod diameters, so we use seal kits for the Cat 336D (the earlier 336, with the same bores): 105, 115 and 110 mm (HW Part Store; Reliable Aftermarket Parts). Check: the Komatsu PC360LC-11 data sheet (36 t) gives rods of about 0.7 times the bore, as here. One rod alone: boom 0.26 m/s out and 0.52 m/s in; stick 0.41 and 0.76; bucket 0.46 and 0.88.
+- Shared oil: at every frame, rod speed × area of the side being filled, added up over the three cylinders, must not be more than 558 L/min. Excavator motion planners use the same pump-flow limit (Jud and others, 2021, HEAP, ETH Zurich).
+- Second check: cylinder cycle times of a Hitachi ZX330-3 at full lever, from its technical manual (fast idle, power mode P, oil at 50 ± 5 degrees C, empty bucket, full stroke with the cushioning, average of three runs): boom raise 3.3 s, boom lower 2.2 s, arm roll-in 3.5 s, arm roll-out 3.7 s, bucket roll-in 3.6 s, bucket roll-out 2.4 s, each ± 0.3 s. We use each time minus 0.3 s, times the share of our own stroke that a phase uses.
+- The fix: every phase follows a fixed path, and its duration only stretches time (a trajectory is a path plus a time scaling: Lynch and Park, Modern Robotics, 2017, chapter 9). Before any keyframe exists, the script measures each phase's path in 100 steps and finds the shortest duration that keeps every limit, plus 5 % (our choice). If a phase's random range starts below it, the whole range moves up, with the same width and the same random place inside it.
+
+**Settings**
+- Seed 1, 25 frames per second; poses, truck and dump as test 4.
+- The random draws are the same as in tests 4 and 5; only the ranges that were too fast moved up.
+
+**Results** (from `data/renders/dig_swing_dump_report_test6.txt`, 2 Jan 2027: "RESULT: all checks passed")
+
+| Check (every frame) | Result | Allowed |
+|---|---|---|
+| Oil for all moving rods together | 523 L/min (frame 66, reach: boom 408, stick 92, bucket 24) | 558 L/min |
+| Boom rod, out / in | 0.20 / 0.14 m/s | 0.26 / 0.52 m/s |
+| Stick rod, out / in | 0.15 / 0.24 m/s | 0.41 / 0.76 m/s |
+| Bucket rod, out / in | 0.21 / 0.34 m/s | 0.46 / 0.88 m/s |
+| Quicker than the Hitachi ZX330-3 | no phase; closest: curl, 2.32 s against 0.62 s | not quicker |
+| Top swing speed | 20.0 degrees/s (frame 665) | Cat 336: 52.5 degrees/s |
+| Largest move of a bucket or stick vertex in one frame | 9.0 cm (frame 671) | under the smallest truck clearance (59 cm) |
+| Largest change of curl in one frame | 1.29 degrees (frame 821) | under the 5-degree curl margin |
+| Every check of test 4 | passed; cylinder lengths 2.50-3.78, 3.33-4.52 and 2.43-3.54 m, as in test 4 | as test 4 |
+
+| Phase | Tests 4 and 5 | Needed (limits + 5 %) | Used in test 6 | Least time (oil ÷ pump flow) | Average share of the pumps' flow |
+|---|---|---|---|---|---|
+| Reach | 1.64 s | 8.42 s | 8.56 s | 4.65 s | 54 % |
+| Lower | 1.84 s | 1.92 s | 2.76 s | 1.15 s | 42 % |
+| Fill | 3.52 s | 2.33 s | 3.88 s | 1.41 s | 36 % |
+| Curl | 0.76 s | 2.14 s | 2.32 s | 1.29 s | 56 % |
+| Lift | 2.24 s | 4.71 s | 5.48 s | 2.88 s | 53 % |
+| Swing | 4.36 s | 5.68 s | 7.08 s | 2.20 s | 31 % |
+| Dump: open | 1.64 s | 4.73 s | 5.40 s | 1.93 s | 36 % |
+| Dump: hold | 0.52 s | - | 0.52 s | - | - |
+| Whole clip | 16.56 s | - | 36.04 s | about 16 s | - |
+
+- Used = the drawn time plus the shift of its range (for example, fill: 3.52 s + 0.33 s, rounded to whole frames = 3.88 s).
+- Labels: dig = frames 1-576 (0.00-23.04 s); swing = frames 577-753 (23.04-30.12 s); dump = frames 754-901 (30.12-36.04 s).
+- In every phase the oil decided the time; the real machine's times (0.51-1.95 s) were far below.
+
+**Observations**
+- Iván ran test 6 in Blender on 2 Jan 2027. No notes on the motion in the viewport yet.
+
+**History**
+- Test 5 (30 Dec 2026) checked rods coming out only, and failed (entry below). Test 6 passed on its first run.
+
+**Interpretation**
+- Answer: yes. With the same paths, every frame is now inside the pump limits of a Cat 336, and no phase is quicker than a Hitachi ZX330-3 for the same share of each stroke.
+- The cost: the clip is 2.2 times longer (36.04 s against 16.56 s). The oil decided every phase.
+- Most of the extra time comes from our slow-in, slow-out ease: its top speed is 1.57 times its average, so the pumps are fully used for a moment only (31-56 % of their flow on average). With the same paths, no timing can be quicker than the least times, about 16 s in total; a real machine also needs time to speed up and slow down, so a timing that kept the pumps near full flow would lie between about 16 s and our 36 s.
+- This matters for action recognition: if our clips are slower than real work, a model trained on them sees slower motion than it will meet on site.
+
+**Limitations**
+- Not counted: the swing motor's oil (the check is too easy during the swing), regeneration (the arm roll-in check is too strict), the pumps' power limit at high pressure, and digging forces (real soil may slow the fill).
+- The rod diameters come from parts sellers for the earlier Cat 336D, not from Caterpillar's current data sheet.
+- The Hitachi boom test starts with the bucket on the ground, so for the boom the second check is too easy. The ZX330-3 (33 t class) is smaller than the Cat 336 (37 t), and its times are for one cylinder at a time, so the second check is lenient when several cylinders move together.
+- One seed; the width of each range is still our choice.
+
+**Next steps**
+- Decide how each phase is timed: keep the slow-in, slow-out ease, or time the path so that the pumps stay near full flow with short, smooth starts and stops (time-optimal time scaling along a path, Lynch and Park, chapter 9).
+- Add the return swing inside every limit, then travel and idle.
+- Render a new GIF with the truck in view.
+
+
+## 30-dec-26 - Speed check of every rod coming out (test 5)
+
+**Question**
+How fast does each hydraulic rod move in the dig, swing and dump clip, and is that faster than a Cat 336 can push it out?
+
+**Expected**
+- Every rod coming out stays below pump flow ÷ piston area: boom 0.26 m/s, stick 0.41 m/s and bucket 0.46 m/s (Cat 336 data sheet: 558 L/min; bores 150 mm (two cylinders), 170 mm and 160 mm).
+
+**Setup**
+- Script: `scripts/blender/dig_swing_dump.py` (test 5; kept as `scripts/blender/archive/dig_swing_dump_test5.py`). Rod speed at each frame = change in cylinder length from the frame before × 25 frames per second; out = the cylinder gets longer. Limit for a rod coming out: v = Q ÷ A (LibreTexts, Fluids 2, section 18.1). Rods going in: reported only, because the data sheet gives no rod diameters.
+
+**Settings**
+- Seed 1, 25 frames per second; the same clip as test 4 (414 frames, 16.56 s).
+
+**Results** (from `data/renders/dig_swing_dump_report_test5.txt`, 30 Dec 2026: "RESULT: a check failed")
+
+| Rod | Fastest | Limit | Result |
+|---|---|---|---|
+| Boom, out | 1.02 m/s (frame 12, reach) | 0.26 m/s | 3.9 times the limit; frames over it: reach 22, lift 23, dump: open 2 |
+| Stick, out | 0.31 m/s (frame 217, lift) | 0.41 m/s | OK |
+| Bucket, out | 0.63 m/s (frame 185, curl) | 0.46 m/s | 1.4 times the limit; frames over it: curl 9 |
+| Boom, in | 0.21 m/s (frame 67, lower) | not set yet | information |
+| Stick, in | 1.23 m/s (frame 27, reach) | not set yet | information |
+| Bucket, in | 1.12 m/s (frame 385, dump: open) | not set yet | information |
+
+- Every other check of test 4 passed again.
+
+**Interpretation**
+- Answer: too fast. The duration ranges, chosen by eye in earlier tests, let the boom and the bucket move 1.4 to 3.9 times faster than a Cat 336 can push them out; the reach is the worst phase. This confirms the estimate in test 4.
+
+**Next steps**
+- Limits for rods going in; one check for all rods together (they share the oil); published cycle times as a second check; slow down the phases that break the limits. Done in test 6.
+
+
 ## 01-dec-26 - Dig, swing and dump into a truck (test 4)
 
 **Question**
